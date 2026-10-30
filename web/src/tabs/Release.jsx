@@ -41,10 +41,15 @@ export default function Release({ tasks = [], sprintAnalysis = [], options = {} 
       const found = sprintAnalysis.find((s) => s.sprintName)?.sprintName
       if (found) return found
     }
-    // Fallback: Tìm sprint của task gần nhất
-    const taskWithSprint = tasks.find((t) => t.sprint)
+    // Fallback: Tìm sprint của task gần nhất (ưu tiên task loại Task)
+    const taskWithSprint = tasks.find((t) => t.sprint && (t.type || 'Task').toLowerCase() === 'task') || tasks.find((t) => t.sprint)
     return taskWithSprint?.sprint || ''
   }, [sprintAnalysis, tasks])
+
+  // Lọc chỉ lấy các issue loại Task cho tính năng Release (loại bỏ Bug)
+  const releaseTasks = useMemo(() => {
+    return tasks.filter((t) => (t.type || 'Task').toLowerCase() === 'task')
+  }, [tasks])
 
   // Load initial AI config
   useEffect(() => {
@@ -231,7 +236,7 @@ export default function Release({ tasks = [], sprintAnalysis = [], options = {} 
       <ReleaseQuickPickModal
         isOpen={isQuickPickOpen}
         onClose={() => setIsQuickPickOpen(false)}
-        tasks={tasks}
+        tasks={releaseTasks}
         activeSprintName={activeSprintName}
         selectedKeys={taskKeys}
         onSelectTasks={handleSelectFromQuickPick}

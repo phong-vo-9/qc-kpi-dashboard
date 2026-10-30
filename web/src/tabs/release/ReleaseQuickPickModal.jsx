@@ -17,16 +17,21 @@ export function ReleaseQuickPickModal({
   const [sprintFilter, setSprintFilter] = useState(activeSprintName || 'active')
   const [tempSelected, setTempSelected] = useState(new Set(selectedKeys))
 
-  // Danh sách các Sprint từ tasks
+  // Chỉ lấy các issue thuộc type Task (loại bỏ Bug và các type khác)
+  const taskOnlyList = useMemo(() => {
+    return tasks.filter((t) => (t.type || 'Task').toLowerCase() === 'task')
+  }, [tasks])
+
+  // Danh sách các Sprint từ tasks (chỉ tính task, loại bỏ Bug)
   const allSprints = useMemo(() => {
-    const list = Array.from(new Set(tasks.map((t) => t.sprint).filter(Boolean)))
+    const list = Array.from(new Set(taskOnlyList.map((t) => t.sprint).filter(Boolean)))
     // Sắp xếp đưa active sprint lên đầu nếu có
     return list.sort((a, b) => {
       if (a === activeSprintName) return -1
       if (b === activeSprintName) return 1
       return compareSprints(a, b)
     })
-  }, [tasks, activeSprintName])
+  }, [taskOnlyList, activeSprintName])
 
   // Đồng bộ khi mở modal: luôn ưu tiên Active Sprint
   useEffect(() => {
@@ -45,7 +50,7 @@ export function ReleaseQuickPickModal({
   }, [isOpen, selectedKeys, activeSprintName, allSprints])
 
   const filteredTasks = useMemo(() => {
-    return tasks.filter((t) => {
+    return taskOnlyList.filter((t) => {
       // 1. Lọc theo Sprint
       if (sprintFilter === 'active') {
         if (activeSprintName) {
@@ -77,7 +82,7 @@ export function ReleaseQuickPickModal({
 
       return true
     })
-  }, [tasks, sprintFilter, activeSprintName, statusFilter, searchTerm])
+  }, [taskOnlyList, sprintFilter, activeSprintName, statusFilter, searchTerm])
 
   if (!isOpen) return null
 
