@@ -85,44 +85,67 @@ app.post('/api/refresh', async (req, res) => {
     const proj = req.query.project
     const backlogProject = process.env.JIRA_PROJECT || 'GOP'
     if (proj) {
-      const tasks = await fetchTasks(proj)
-      saveTasks(tasks, proj)
-      try {
-        const bugBacklog = await fetchBugBacklog(backlogProject)
-        saveBugBacklog(bugBacklog, backlogProject)
-        res.json({ count: tasks.length, backlogCount: bugBacklog.length, lastRefresh: getMeta('lastRefresh') })
-      } catch (bugErr) {
-        console.error(`Error fetching bug backlog for ${backlogProject}:`, bugErr.message)
-        res.json({ count: tasks.length, backlogCount: 0, backlogError: bugErr.message, lastRefresh: getMeta('lastRefresh') })
+      const [tasksRes, backlogRes] = await Promise.allSettled([
+        fetchTasks(proj),
+        fetchBugBacklog(backlogProject),
+      ])
+
+      let taskCount = 0
+      if (tasksRes.status === 'fulfilled') {
+        saveTasks(tasksRes.value, proj)
+        taskCount = tasksRes.value.length
+      } else {
+        console.error(`Error fetching tasks for ${proj}:`, tasksRes.reason?.message)
       }
+
+      let backlogCount = 0
+      let backlogError = null
+      if (backlogRes.status === 'fulfilled') {
+        saveBugBacklog(backlogRes.value, backlogProject)
+        backlogCount = backlogRes.value.length
+      } else {
+        console.error(`Error fetching bug backlog for ${backlogProject}:`, backlogRes.reason?.message)
+        backlogError = backlogRes.reason?.message
+      }
+
+      res.json({ count: taskCount, backlogCount, backlogError, lastRefresh: getMeta('lastRefresh') })
     } else {
-      const projectsToFetch = ['GOP', 'AW']
+      const [gopRes, awRes, itsRes, backlogRes] = await Promise.allSettled([
+        fetchTasks('GOP'),
+        fetchTasks('AW'),
+        fetchItsTickets(),
+        fetchBugBacklog(backlogProject),
+      ])
+
       let allTasks = []
-      for (const p of projectsToFetch) {
-        try {
-          const tasks = await fetchTasks(p)
-          allTasks = allTasks.concat(tasks)
-        } catch (e) {
-          console.error(`Error fetching project ${p}:`, e.message)
-        }
-      }
+      if (gopRes.status === 'fulfilled') allTasks = allTasks.concat(gopRes.value)
+      else console.error('Error fetching GOP tasks:', gopRes.reason?.message)
+
+      if (awRes.status === 'fulfilled') allTasks = allTasks.concat(awRes.value)
+      else console.error('Error fetching AW tasks:', awRes.reason?.message)
+
       saveTasks(allTasks)
-      try {
-        const its = await fetchItsTickets()
-        saveItsTickets(its, true)
-      } catch (e) {
-        console.error('Lỗi sync ITS:', e.message)
+
+      if (itsRes.status === 'fulfilled') {
+        saveItsTickets(itsRes.value, true)
+      } else {
+        console.error('Lỗi sync ITS:', itsRes.reason?.message)
       }
-      try {
-        const bugBacklog = await fetchBugBacklog(backlogProject)
-        saveBugBacklog(bugBacklog, backlogProject)
-        res.json({ count: allTasks.length, backlogCount: bugBacklog.length, lastRefresh: getMeta('lastRefresh') })
-      } catch (bugErr) {
-        console.error(`Error fetching bug backlog for ${backlogProject}:`, bugErr.message)
-        res.json({ count: allTasks.length, backlogCount: 0, backlogError: bugErr.message, lastRefresh: getMeta('lastRefresh') })
+
+      let backlogCount = 0
+      let backlogError = null
+      if (backlogRes.status === 'fulfilled') {
+        saveBugBacklog(backlogRes.value, backlogProject)
+        backlogCount = backlogRes.value.length
+      } else {
+        console.error(`Error fetching bug backlog for ${backlogProject}:`, backlogRes.reason?.message)
+        backlogError = backlogRes.reason?.message
       }
+
+      res.json({ count: allTasks.length, backlogCount, backlogError, lastRefresh: getMeta('lastRefresh') })
     }
   } catch (e) {
+    console.error('Refresh error:', e)
     res.status(500).json({ error: e.message })
   }
 })

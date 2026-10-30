@@ -2,7 +2,7 @@
 // Read-only. Supports basic auth (user + pass) or a Personal Access Token.
 
 const STATUSES = ['Todo', 'In Progress', 'Ready to Test', 'Testing', 'Done', 'Released']
-const BUG_BACKLOG_EXCLUDED_STATUSES = ['Not Reproducible', "Won't Do"]
+const BUG_BACKLOG_EXCLUDED_STATUSES = ['Not Reproducible', "Won't Do", 'Released']
 
 const FIELDS = [
   'summary', 'status', 'priority', 'assignee', 'labels', 'components', 'project',
@@ -37,7 +37,7 @@ function buildJql(project) {
 
 function buildBugBacklogJql(project, sprintName = 'Bug Backlog') {
   const excluded = BUG_BACKLOG_EXCLUDED_STATUSES.map((s) => `"${s}"`).join(', ')
-  return `project = "${project}" AND issuetype = Bug AND sprint = "${sprintName}" AND status not in (${excluded}) ORDER BY updated DESC`
+  return `project = "${project}" AND issuetype = Bug AND (sprint = "${sprintName}" OR sprint is EMPTY) AND status not in (${excluded}) ORDER BY updated DESC`
 }
 
 export function parseSprint(sprintFieldVal) {
@@ -342,7 +342,12 @@ async function fetchEpicNamesMap(epicKeys, e, headers) {
       if (res.ok) {
         const data = await res.json()
         for (const issue of data.issues || []) {
-          map[issue.key] = parseTextField(issue.fields?.customfield_10105) || issue.fields?.summary || issue.key
+          const epicNameVal = parseTextField(issue.fields?.customfield_10105)
+          const summaryVal = parseTextField(issue.fields?.summary)
+          const name = (epicNameVal && epicNameVal.length > 3 && epicNameVal.toLowerCase() !== 'gms')
+            ? epicNameVal
+            : (summaryVal || epicNameVal || issue.key)
+          map[issue.key] = name
         }
       }
     } catch (err) {
@@ -460,7 +465,7 @@ export async function fetchTasks(projectOverride) {
     console.error('Không thể lấy danh sách Tempo allocations:', err.message)
   }
 
-  const out = []
+  const rawIssues = []
   let startAt = 0
   const maxResults = 100
 
@@ -507,14 +512,17 @@ export async function fetchTasks(projectOverride) {
         if (!matches) continue
       }
 
-      out.push(normalize(issue, subtasksMap, qcAllocMap, e.qcName || e.user))
+      rawIssues.push(issue)
     }
 
     startAt += maxResults
     if (startAt >= (data.total || 0)) break
   }
 
-  return out
+  const epicKeys = rawIssues.map((iss) => parseTextField(iss.fields?.customfield_10103)).filter(Boolean)
+  const epicMap = await fetchEpicNamesMap(epicKeys, e, headers)
+
+  return rawIssues.map((issue) => normalize(issue, subtasksMap, qcAllocMap, e.qcName || e.user, epicMap))
 }
 
 export async function fetchBugBacklog(projectOverride) {
