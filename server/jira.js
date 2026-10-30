@@ -8,7 +8,7 @@ const FIELDS = [
   'summary', 'status', 'priority', 'assignee', 'labels', 'components', 'project',
   'created', 'updated', 'duedate', 'subtasks', 'customfield_10503', 'customfield_13212',
   'customfield_10109', 'customfield_10107', 'issuetype', 'reporter', 'issuelinks', 'customfield_11204',
-  'customfield_10500', 'customfield_10403', 'worklog',
+  'customfield_10500', 'customfield_10403', 'worklog', 'customfield_10103', 'customfield_11215',
 ]
 
 const ENVIRONMENT_ORDER = ['Dev', 'UAT', 'Canary', 'Staging', 'Production']
@@ -245,7 +245,7 @@ export async function fetchTempoWorklogs(from, to, workerOverride) {
   }
 }
 
-function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '') {
+function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '', epicMap = {}) {
   const f = issue.fields || {}
   const qc = f.customfield_10503
   const links = f.issuelinks || []
@@ -253,6 +253,9 @@ function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '') 
   const worklogs = f.worklog?.worklogs || []
   const loggedSeconds = calculateQcLoggedSeconds(worklogs, qcIdentifier)
   const planSeconds = qcAllocMap[issue.key] ?? (issue.id ? qcAllocMap[issue.id] : 0) ?? 0
+  const epic = parseTextField(f.customfield_10103)
+  const epicName = (epic && epicMap[epic]) ? epicMap[epic] : (epic || '')
+  const severity = parseTextField(f.customfield_11215)
 
   return {
     key: issue.key,
@@ -278,6 +281,9 @@ function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '') 
     linkedTask,
     planSeconds,
     loggedSeconds,
+    epic,
+    epicName,
+    severity,
   }
 }
 
@@ -320,9 +326,35 @@ async function fetchSubtasksMap(project, e, headers) {
   return subtasksMap
 }
 
+async function fetchEpicNamesMap(epicKeys, e, headers) {
+  const uniqueKeys = Array.from(new Set(epicKeys.filter(Boolean)))
+  if (!uniqueKeys.length) return {}
+  const map = {}
+  for (let i = 0; i < uniqueKeys.length; i += 50) {
+    const chunk = uniqueKeys.slice(i, i + 50)
+    const jql = `key in (${chunk.join(',')})`
+    try {
+      const res = await fetch(`${e.url}/rest/api/2/search`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jql, fields: ['key', 'summary', 'customfield_10105'], maxResults: 100 }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        for (const issue of data.issues || []) {
+          map[issue.key] = parseTextField(issue.fields?.customfield_10105) || issue.fields?.summary || issue.key
+        }
+      }
+    } catch (err) {
+      console.error('Lỗi khi fetch epic names:', err.message)
+    }
+  }
+  return map
+}
+
 async function fetchIssuesByJql(jql, headers, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = "") {
   const e = env()
-  const out = []
+  const rawIssues = []
   let startAt = 0
   const maxResults = 100
 
@@ -339,14 +371,17 @@ async function fetchIssuesByJql(jql, headers, subtasksMap = {}, qcAllocMap = {},
     const data = await res.json()
 
     for (const issue of data.issues || []) {
-      out.push(normalize(issue, subtasksMap, qcAllocMap, qcIdentifier))
+      rawIssues.push(issue)
     }
 
     startAt += maxResults
     if (startAt >= (data.total || 0)) break
   }
 
-  return out
+  const epicKeys = rawIssues.map((iss) => parseTextField(iss.fields?.customfield_10103)).filter(Boolean)
+  const epicMap = await fetchEpicNamesMap(epicKeys, e, headers)
+
+  return rawIssues.map((issue) => normalize(issue, subtasksMap, qcAllocMap, qcIdentifier, epicMap))
 }
 
 /**

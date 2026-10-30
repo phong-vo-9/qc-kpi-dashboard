@@ -13,14 +13,18 @@ CREATE TABLE IF NOT EXISTS tasks (
   summary TEXT, status TEXT, priority TEXT, assignee TEXT, assignedQC TEXT,
   qcWeight REAL, storyPoints REAL, environment TEXT, labels TEXT, project TEXT, component TEXT,
   created TEXT, updated TEXT, duedate TEXT, bugCount INTEGER,
-  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT
+  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT,
+  planSeconds REAL DEFAULT 0, loggedSeconds REAL DEFAULT 0,
+  epic TEXT, epicName TEXT, severity TEXT
 );
 CREATE TABLE IF NOT EXISTS bug_backlog (
   key TEXT PRIMARY KEY,
   summary TEXT, status TEXT, priority TEXT, assignee TEXT, assignedQC TEXT,
   qcWeight REAL, storyPoints REAL, environment TEXT, labels TEXT, project TEXT, component TEXT,
   created TEXT, updated TEXT, duedate TEXT, bugCount INTEGER,
-  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT
+  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT,
+  planSeconds REAL DEFAULT 0, loggedSeconds REAL DEFAULT 0,
+  epic TEXT, epicName TEXT, severity TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS clear_docs (
@@ -144,12 +148,18 @@ try { db.exec('ALTER TABLE tasks ADD COLUMN planSeconds REAL DEFAULT 0;'); } cat
 try { db.exec('ALTER TABLE tasks ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) {}
 try { db.exec('ALTER TABLE bug_backlog ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) {}
 try { db.exec('ALTER TABLE bug_backlog ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) {}
+try { db.exec('ALTER TABLE tasks ADD COLUMN epic TEXT;'); } catch (e) {}
+try { db.exec('ALTER TABLE tasks ADD COLUMN epicName TEXT;'); } catch (e) {}
+try { db.exec('ALTER TABLE tasks ADD COLUMN severity TEXT;'); } catch (e) {}
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epic TEXT;'); } catch (e) {}
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epicName TEXT;'); } catch (e) {}
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN severity TEXT;'); } catch (e) {}
 try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_first_response_detail TEXT;'); } catch (e) {}
 try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_resolution_detail TEXT;'); } catch (e) {}
 try { db.exec("ALTER TABLE issues ADD COLUMN images TEXT DEFAULT '[]';"); } catch (e) {}
 
-const ISSUE_COLUMNS = 'key,summary,status,priority,assignee,assignedQC,qcWeight,storyPoints,environment,labels,project,component,created,updated,duedate,bugCount,sprint,type,enddate,reporter,linkedTask,planSeconds,loggedSeconds'
-const ISSUE_VALUES = '@key,@summary,@status,@priority,@assignee,@assignedQC,@qcWeight,@storyPoints,@environment,@labels,@project,@component,@created,@updated,@duedate,@bugCount,@sprint,@type,@enddate,@reporter,@linkedTask,@planSeconds,@loggedSeconds'
+const ISSUE_COLUMNS = 'key,summary,status,priority,assignee,assignedQC,qcWeight,storyPoints,environment,labels,project,component,created,updated,duedate,bugCount,sprint,type,enddate,reporter,linkedTask,planSeconds,loggedSeconds,epic,epicName,severity'
+const ISSUE_VALUES = '@key,@summary,@status,@priority,@assignee,@assignedQC,@qcWeight,@storyPoints,@environment,@labels,@project,@component,@created,@updated,@duedate,@bugCount,@sprint,@type,@enddate,@reporter,@linkedTask,@planSeconds,@loggedSeconds,@epic,@epicName,@severity'
 
 const insertTasks = db.prepare(`
 INSERT INTO tasks (${ISSUE_COLUMNS})
@@ -181,6 +191,9 @@ function persistIssues(table, rows, projectFilter) {
         linkedTask: r.linkedTask || '',
         planSeconds: Number(r.planSeconds) || 0,
         loggedSeconds: Number(r.loggedSeconds) || 0,
+        epic: r.epic || '',
+        epicName: r.epicName || '',
+        severity: r.severity || '',
       })
     }
   })

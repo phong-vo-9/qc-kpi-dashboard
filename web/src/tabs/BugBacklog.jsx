@@ -1,19 +1,53 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Search, Bug, Filter, Layers3, Clock3, PlayCircle, ClipboardCheck, CheckCircle2, ExternalLink, RotateCcw, GripVertical, Plus, Save, Check, Copy, Sparkles, Target, AlertCircle, X, Flame } from 'lucide-react'
+import {
+  Search, Bug, Filter, Layers3, Clock3, PlayCircle, ClipboardCheck, CheckCircle2,
+  ExternalLink, RotateCcw, GripVertical, Plus, Save, Check, Copy, Sparkles,
+  Target, AlertCircle, X, Flame, Bookmark, ShieldAlert
+} from 'lucide-react'
 import { Badge, EmptyState, Panel } from '../components/ui.jsx'
 import { jiraUrl } from '../lib/api.js'
 import { statusStyle } from '../lib/tokens.js'
 import {
-  BUG_GMS_MODULES,
   BUG_STATUS_BUCKETS,
   canonicalBugStatus,
   bugStatusOrder,
-  normalizeBugLabel,
   isQcPushBug,
 } from '../lib/bugModules.js'
 
 const PAGE_SIZES = [10, 20, 50, 100]
-const UNCLASSIFIED = { label: '__unclassified__', name: 'Chưa phân loại' }
+
+const SEVERITY_ORDER = ['Critical', 'Major', 'Moderate', 'Minor', 'Low', 'None']
+
+const severityRank = (sev) => {
+  const s = String(sev || '').toLowerCase().trim()
+  if (s === 'critical') return 0
+  if (s === 'major') return 1
+  if (s === 'moderate') return 2
+  if (s === 'minor') return 3
+  if (s === 'low') return 4
+  if (s === 'none') return 5
+  return 6
+}
+
+const severityBadgeStyle = (sev) => {
+  const s = String(sev || '').toLowerCase().trim()
+  if (s === 'critical') {
+    return 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300 border border-red-200 dark:border-red-500/30'
+  }
+  if (s === 'major') {
+    return 'bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300 border border-orange-200 dark:border-orange-500/30'
+  }
+  if (s === 'moderate') {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30'
+  }
+  if (s === 'minor') {
+    return 'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30'
+  }
+  if (s === 'low') {
+    return 'bg-slate-100 text-slate-700 dark:bg-neutral-800 dark:text-gray-300 border border-slate-200 dark:border-neutral-700'
+  }
+  return 'bg-gray-100 text-gray-500 dark:bg-neutral-800 dark:text-gray-400 border border-gray-200 dark:border-neutral-700'
+}
 
 const formatDateDMY = (dateStr) => {
   if (!dateStr) return '—'
@@ -104,11 +138,25 @@ function PlanBugCard({ bug, onRemove, onDragStart, onDragEnd, onOpen }) {
             </span>
           )}
           <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${priorityTone}`}>{priority}</span>
+          {bug.severity && bug.severity !== 'None' && (
+            <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${severityBadgeStyle(bug.severity)}`}>
+              {bug.severity}
+            </span>
+          )}
         </div>
         <p className="text-sm font-medium leading-5 text-gray-800 dark:text-gray-100 line-clamp-2" title={bug.summary}>{bug.summary || 'Không có summary'}</p>
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
-          <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">{bug.primaryModule?.name || 'Chưa phân loại'}</span>
-          <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">{storyPointsOf(bug)} SP</span>
+          {bug.epic ? (
+            <span
+              className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 font-medium truncate max-w-[200px]"
+              title={`[${bug.epic}] ${bug.epicName}`}
+            >
+              [{bug.epic}] {bug.epicName || ''}
+            </span>
+          ) : (
+            <span className="rounded-md bg-gray-100 px-1.5 py-0.5 text-gray-400 dark:bg-neutral-800 dark:text-gray-500">Chưa gán Epic</span>
+          )}
+          <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300 font-medium">{storyPointsOf(bug)} SP</span>
           <span>{bug.bugStatus}</span>
         </div>
       </div>
@@ -165,7 +213,9 @@ function PlanningBoard({ backlog, filtered }) {
     setDragOver(null); setDragKey(null)
   }
   const suggest = () => {
-    const candidates = backlog.filter((bug) => !plannedKeys.includes(bug.key) && bug.bugStatus !== 'Done').sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || toTime(a.created) - toTime(b.created))
+    const candidates = backlog
+      .filter((bug) => !plannedKeys.includes(bug.key) && bug.bugStatus !== 'Done')
+      .sort((a, b) => severityRank(a.severity) - severityRank(b.severity) || priorityRank(a.priority) - priorityRank(b.priority) || toTime(a.created) - toTime(b.created))
     const slots = capacityMode === 'bugs' ? Math.max(0, capacity - plannedBugs.length) : candidates.reduce((count, bug) => count + storyPointsOf(bug), 0)
     if (capacityMode === 'bugs') persist([...plannedKeys, ...candidates.slice(0, slots).map((bug) => bug.key)])
     else {
@@ -182,9 +232,17 @@ function PlanningBoard({ backlog, filtered }) {
     const planName = (sprintName.trim() || 'Sprint mới').toLocaleUpperCase('vi-VN')
     const heading = `DANH SÁCH CÁC BUG ĐỀ XUẤT Ở ${planName}`
     const overview = `Tổng: ${plannedBugs.length} bug · ${totalSP} SP`
-    const lines = plannedBugs.map((bug, index) => `${index + 1}. [${bug.key}](${jiraUrl(bug.key)}) - ${bug.summary || 'Không có summary'}`)
+    const lines = plannedBugs.map((bug, index) => {
+      const epicText = bug.epic ? ` [${bug.epic}${bug.epicName ? `: ${bug.epicName}` : ''}]` : ''
+      const sevText = bug.severity && bug.severity !== 'None' ? ` (${bug.severity})` : ''
+      return `${index + 1}. [${bug.key}](${jiraUrl(bug.key)}) - ${bug.summary || 'Không có summary'}${epicText}${sevText}`
+    })
     const text = `${heading}\n${overview}\n\n${lines.join('\n')}`
-    const htmlItems = plannedBugs.map((bug) => `<li><a href="${jiraUrl(bug.key)}">${escapeHtml(bug.key)}</a> - ${escapeHtml(bug.summary || 'Không có summary')}</li>`).join('')
+    const htmlItems = plannedBugs.map((bug) => {
+      const epicText = bug.epic ? ` <span style="color:#6366f1;font-weight:500;">[${escapeHtml(bug.epic)}${bug.epicName ? `: ${escapeHtml(bug.epicName)}` : ''}]</span>` : ''
+      const sevText = bug.severity && bug.severity !== 'None' ? ` <span style="color:#dc2626;font-weight:600;">(${escapeHtml(bug.severity)})</span>` : ''
+      return `<li><a href="${jiraUrl(bug.key)}">${escapeHtml(bug.key)}</a> - ${escapeHtml(bug.summary || 'Không có summary')}${epicText}${sevText}</li>`
+    }).join('')
     const html = `<p><strong>${escapeHtml(heading)}</strong><br>${escapeHtml(overview)}</p><ol>${htmlItems}</ol>`
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
@@ -234,7 +292,28 @@ function PlanningBoard({ backlog, filtered }) {
         <div onDragOver={(e) => { e.preventDefault(); setDragOver('available') }} onDrop={(e) => { e.preventDefault(); const source = e.dataTransfer.getData('text/plain') || dragKey; if (source && plannedKeys.includes(source)) removeBug(source); setDragOver(null) }} className={`rounded-xl border bg-white/70 p-3 dark:bg-neutral-900/60 ${dragOver === 'available' ? 'border-blue-400 ring-2 ring-blue-500/20' : 'border-gray-200/80 dark:border-neutral-800'}`}>
           <div className="mb-3 flex items-center justify-between"><div><h3 className="text-sm font-semibold text-gray-800 dark:text-gray-100">Backlog khả dụng</h3><p className="text-xs text-gray-500 dark:text-gray-400">{availableBugs.length} bug đang hiển thị</p></div><span className="rounded-full bg-gray-100 px-2 py-1 text-xs font-semibold text-gray-600 dark:bg-neutral-800 dark:text-gray-300">{filtered.length}</span></div>
           <div className="max-h-[390px] space-y-2 overflow-y-auto pr-1">
-            {availableBugs.slice(0, 60).map((bug) => <div key={bug.key} draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', bug.key); setDragKey(bug.key) }} onDragEnd={() => setDragKey(null)} className="group flex cursor-grab items-center gap-2 rounded-lg border border-gray-100 bg-white p-2.5 hover:border-blue-200 hover:shadow-sm dark:border-neutral-800 dark:bg-neutral-900"><GripVertical size={15} className="shrink-0 text-gray-300 group-hover:text-blue-400" /><div className="min-w-0 flex-1"><div className="flex items-center gap-1.5"><button type="button" onClick={() => openBug(bug)} className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">{bug.key}</button>{isQcPushBug(bug) && <Flame size={12} className="text-amber-500 fill-amber-500 shrink-0" title="QC Push" />}<span className="truncate text-[11px] text-gray-400">{bug.primaryModule?.name}</span></div><p className="truncate text-xs text-gray-700 dark:text-gray-300" title={bug.summary}>{bug.summary}</p></div><span className="shrink-0 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">{storyPointsOf(bug)} SP</span><button type="button" onClick={() => addBug(bug.key)} className="rounded-md p-1 text-gray-400 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-500/10"><Plus size={15} /></button></div>)}
+            {availableBugs.slice(0, 60).map((bug) => (
+              <div key={bug.key} draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', bug.key); setDragKey(bug.key) }} onDragEnd={() => setDragKey(null)} className="group flex cursor-grab items-center gap-2 rounded-lg border border-gray-100 bg-white p-2.5 hover:border-blue-200 hover:shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+                <GripVertical size={15} className="shrink-0 text-gray-300 group-hover:text-blue-400" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" onClick={() => openBug(bug)} className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400">{bug.key}</button>
+                    {isQcPushBug(bug) && <Flame size={12} className="text-amber-500 fill-amber-500 shrink-0" title="QC Push" />}
+                    {bug.severity && bug.severity !== 'None' && (
+                      <span className={`px-1 py-0.2 rounded text-[9px] font-semibold ${severityBadgeStyle(bug.severity)}`}>
+                        {bug.severity}
+                      </span>
+                    )}
+                    <span className="truncate text-[11px] text-indigo-600 dark:text-indigo-400 max-w-[150px]" title={bug.epicName ? `[${bug.epic}] ${bug.epicName}` : bug.epic}>
+                      {bug.epic ? `[${bug.epic}] ${bug.epicName || ''}` : 'Chưa gán Epic'}
+                    </span>
+                  </div>
+                  <p className="truncate text-xs text-gray-700 dark:text-gray-300" title={bug.summary}>{bug.summary}</p>
+                </div>
+                <span className="shrink-0 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">{storyPointsOf(bug)} SP</span>
+                <button type="button" onClick={() => addBug(bug.key)} className="rounded-md p-1 text-gray-400 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-500/10"><Plus size={15} /></button>
+              </div>
+            ))}
             {availableBugs.length === 0 && <div className="flex min-h-28 items-center justify-center rounded-lg border border-dashed border-gray-200 text-center text-xs text-gray-400 dark:border-neutral-700">Không còn bug phù hợp bộ lọc</div>}
             {availableBugs.length > 60 && <p className="pt-2 text-center text-[11px] text-gray-400">Hiển thị 60 bug đầu tiên — dùng bộ lọc để thu hẹp.</p>}
           </div>
@@ -253,7 +332,8 @@ function PlanningBoard({ backlog, filtered }) {
 
 export default function BugBacklog({ bugs = [], highlightKey }) {
   const [search, setSearch] = useState('')
-  const [moduleFilter, setModuleFilter] = useState('all')
+  const [epicFilter, setEpicFilter] = useState('all')
+  const [severityFilter, setSeverityFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
   const [qcPushOnly, setQcPushOnly] = useState(false)
   const [page, setPage] = useState(1)
@@ -261,39 +341,61 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
   const [sortField, setSortField] = useState('updated')
   const [sortDirection, setSortDirection] = useState('desc')
 
-  const gmsModuleMap = useMemo(
-    () => new Map(BUG_GMS_MODULES.map((m) => [normalizeBugLabel(m.label), m])),
-    []
-  )
-
   const backlog = useMemo(() => (
     bugs
       .filter((x) => x.type === 'Bug')
-      .map((bug) => {
-        const moduleMatches = []
-        for (const label of bug.labels || []) {
-          const hit = gmsModuleMap.get(normalizeBugLabel(label))
-          if (hit && !moduleMatches.some((m) => m.label.toLowerCase() === hit.label.toLowerCase())) moduleMatches.push(hit)
-        }
-        const primaryModule = moduleMatches[0] || UNCLASSIFIED
-        return { ...bug, bugStatus: canonicalBugStatus(bug.status), primaryModule, moduleMatches: moduleMatches.length ? moduleMatches : [UNCLASSIFIED] }
-      })
-  ), [bugs, gmsModuleMap])
+      .map((bug) => ({
+        ...bug,
+        bugStatus: canonicalBugStatus(bug.status),
+        epic: bug.epic || '',
+        epicName: bug.epicName || bug.epic || '',
+        severity: bug.severity || 'None',
+      }))
+  ), [bugs])
 
-  const moduleStats = useMemo(() => {
+  const epicStats = useMemo(() => {
     const map = new Map()
+    let unassignedCount = 0
+
     for (const bug of backlog) {
-      const key = bug.primaryModule.label
-      const current = map.get(key) || { ...bug.primaryModule, count: 0, todo: 0, inProgress: 0, readyToTest: 0, testing: 0, done: 0 }
-      current.count += 1
-      if (bug.bugStatus === 'Todo') current.todo += 1
-      else if (bug.bugStatus === 'In Progress') current.inProgress += 1
-      else if (bug.bugStatus === 'Ready to Test') current.readyToTest += 1
-      else if (bug.bugStatus === 'Testing') current.testing += 1
-      else if (bug.bugStatus === 'Done') current.done += 1
-      map.set(key, current)
+      if (!bug.epic) {
+        unassignedCount++
+        continue
+      }
+      const existing = map.get(bug.epic) || {
+        key: bug.epic,
+        name: bug.epicName || bug.epic,
+        count: 0,
+      }
+      existing.count++
+      map.set(bug.epic, existing)
     }
-    return [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'))
+
+    const list = [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'))
+    return {
+      list,
+      unassignedCount,
+    }
+  }, [backlog])
+
+  const severityStats = useMemo(() => {
+    const counts = {
+      Critical: 0,
+      Major: 0,
+      Moderate: 0,
+      Minor: 0,
+      Low: 0,
+      None: 0,
+    }
+    for (const bug of backlog) {
+      const s = bug.severity || 'None'
+      if (counts[s] !== undefined) {
+        counts[s]++
+      } else {
+        counts.None++
+      }
+    }
+    return counts
   }, [backlog])
 
   const statusStats = useMemo(() => {
@@ -308,27 +410,46 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
     const q = search.trim().toLowerCase()
     return backlog.filter((bug) => {
       if (qcPushOnly && !isQcPushBug(bug)) return false
-      if (moduleFilter !== 'all' && bug.primaryModule.label !== moduleFilter) return false
       if (statusFilter !== 'all' && bug.bugStatus !== statusFilter) return false
+
+      if (epicFilter === '__none__') {
+        if (bug.epic) return false
+      } else if (epicFilter !== 'all' && bug.epic !== epicFilter) {
+        return false
+      }
+
+      if (severityFilter !== 'all') {
+        const bugSev = bug.severity || 'None'
+        if (bugSev.toLowerCase() !== severityFilter.toLowerCase()) return false
+      }
+
       if (!q) return true
-      const moduleText = [bug.primaryModule.name, ...bug.moduleMatches.map((m) => m.name)].join(' ')
+      const epicText = `${bug.epic} ${bug.epicName}`.toLowerCase()
+      const sevText = (bug.severity || '').toLowerCase()
       return (
         bug.key.toLowerCase().includes(q) ||
         (bug.summary || '').toLowerCase().includes(q) ||
-        moduleText.toLowerCase().includes(q) ||
+        epicText.includes(q) ||
+        sevText.includes(q) ||
         (bug.priority || '').toLowerCase().includes(q) ||
         (bug.assignee || '').toLowerCase().includes(q) ||
         (bug.reporter || '').toLowerCase().includes(q)
       )
     })
-  }, [backlog, moduleFilter, qcPushOnly, search, statusFilter])
+  }, [backlog, epicFilter, qcPushOnly, search, severityFilter, statusFilter])
 
   const sorted = useMemo(() => {
     const list = [...filtered]
     return list.sort((a, b) => {
       let cmp = 0
-      if (sortField === 'module') {
-        cmp = (a.primaryModule?.name || '').localeCompare(b.primaryModule?.name || '', 'vi', { numeric: true, sensitivity: 'base' })
+      if (sortField === 'epic') {
+        const nameA = a.epicName || a.epic || ''
+        const nameB = b.epicName || b.epic || ''
+        cmp = nameA.localeCompare(nameB, 'vi', { numeric: true, sensitivity: 'base' })
+      } else if (sortField === 'severity') {
+        cmp = severityRank(a.severity) - severityRank(b.severity)
+      } else if (sortField === 'priority') {
+        cmp = priorityRank(a.priority) - priorityRank(b.priority)
       } else if (sortField === 'status') {
         cmp = bugStatusOrder(a.bugStatus) - bugStatusOrder(b.bugStatus)
       } else if (sortField === 'created' || sortField === 'updated' || sortField === 'duedate') {
@@ -340,7 +461,7 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
     })
   }, [filtered, sortDirection, sortField])
 
-  useEffect(() => setPage(1), [search, moduleFilter, statusFilter, qcPushOnly, pageSize, sortField, sortDirection])
+  useEffect(() => setPage(1), [search, epicFilter, severityFilter, statusFilter, qcPushOnly, pageSize, sortField, sortDirection])
 
   const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize))
   const start = (page - 1) * pageSize
@@ -348,9 +469,8 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
 
   const total = backlog.length
   const qcPushCount = useMemo(() => backlog.filter(isQcPushBug).length, [backlog])
-  const filterModules = moduleStats.filter((m) => m.label !== UNCLASSIFIED.label)
-  const hasActiveFilters = Boolean(search || moduleFilter !== 'all' || statusFilter !== 'all' || qcPushOnly)
-  const activeFilterCount = Number(Boolean(search)) + Number(moduleFilter !== 'all') + Number(statusFilter !== 'all') + Number(qcPushOnly)
+  const hasActiveFilters = Boolean(search || epicFilter !== 'all' || severityFilter !== 'all' || statusFilter !== 'all' || qcPushOnly)
+  const activeFilterCount = Number(Boolean(search)) + Number(epicFilter !== 'all') + Number(severityFilter !== 'all') + Number(statusFilter !== 'all') + Number(qcPushOnly)
 
   const isOverdue = (bug) => {
     if (!bug.enddate || !bug.duedate) return false
@@ -358,19 +478,19 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
     return bug.duedate < todayStr && bug.bugStatus !== 'Done'
   }
 
-
   const handleSort = (field) => {
     if (sortField === field) {
       setSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'))
     } else {
       setSortField(field)
-      setSortDirection(field === 'status' ? 'asc' : 'desc')
+      setSortDirection(field === 'status' || field === 'severity' || field === 'priority' ? 'asc' : 'desc')
     }
   }
 
   const clearFilters = () => {
     setSearch('')
-    setModuleFilter('all')
+    setEpicFilter('all')
+    setSeverityFilter('all')
     setStatusFilter('all')
     setQcPushOnly(false)
   }
@@ -378,12 +498,12 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
   return (
     <div className="space-y-6">
       <Panel
-        title={<span className="text-base">Bộ lọc backlog</span>}
-        right={<Badge className="rounded-full bg-red-50 px-2.5 py-1 text-red-700 dark:bg-red-500/15 dark:text-red-300">{filtered.length} / {total} bug</Badge>}
+        title={<span className="text-base font-semibold">Bộ lọc backlog</span>}
+        right={<Badge className="rounded-full bg-red-50 px-2.5 py-1 text-red-700 dark:bg-red-500/15 dark:text-red-300 font-semibold">{filtered.length} / {total} bug</Badge>}
         className="overflow-hidden border-gray-200/80 dark:border-neutral-800/90"
       >
         <div className="space-y-5">
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
             <label className="block">
               <span className="flex h-5 items-center text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Tìm kiếm</span>
               <span className="relative mt-1.5 block">
@@ -391,24 +511,56 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm theo bug ID, summary, assignee, reporter..."
+                  placeholder="Tìm theo ID, summary, epic, severity, assignee..."
                   className="h-11 w-full rounded-xl border border-gray-200 bg-white pl-10 pr-3 text-sm text-gray-800 shadow-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-100"
                 />
               </span>
             </label>
 
             <label className="block">
-              <span className="flex h-5 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"><Filter size={14} /> Module</span>
+              <span className="flex h-5 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                <Bookmark size={14} className="text-indigo-500" /> Epic
+              </span>
               <span className="mt-1.5 block">
                 <select
-                  value={moduleFilter}
-                  onChange={(e) => setModuleFilter(e.target.value)}
+                  value={epicFilter}
+                  onChange={(e) => setEpicFilter(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-800 shadow-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-100 truncate"
+                >
+                  <option value="all">Tất cả Epic ({backlog.length})</option>
+                  {epicStats.list.map((e) => (
+                    <option key={e.key} value={e.key}>
+                      [{e.key}] {e.name} ({e.count})
+                    </option>
+                  ))}
+                  {epicStats.unassignedCount > 0 && (
+                    <option value="__none__">
+                      Chưa gán Epic ({epicStats.unassignedCount})
+                    </option>
+                  )}
+                </select>
+              </span>
+            </label>
+
+            <label className="block">
+              <span className="flex h-5 items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                <ShieldAlert size={14} className="text-red-500" /> Severity
+              </span>
+              <span className="mt-1.5 block">
+                <select
+                  value={severityFilter}
+                  onChange={(e) => setSeverityFilter(e.target.value)}
                   className="h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-800 shadow-sm outline-none transition focus:border-blue-400 focus:ring-4 focus:ring-blue-500/10 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-100"
                 >
-                  <option value="all">Tất cả module</option>
-                  {filterModules.map((m) => (
-                    <option key={m.label} value={m.label}>{m.name} ({m.count})</option>
-                  ))}
+                  <option value="all">Tất cả Severity</option>
+                  {SEVERITY_ORDER.map((sev) => {
+                    const count = severityStats[sev] || 0
+                    return (
+                      <option key={sev} value={sev}>
+                        {sev} ({count})
+                      </option>
+                    )
+                  })}
                 </select>
               </span>
             </label>
@@ -433,7 +585,7 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
                 <button
                   type="button"
                   onClick={() => setQcPushOnly((active) => !active)}
-                  title="Lọc các bug có label QC Push"
+                  title="Lọc các bug có nhãn QC Push"
                   className={`h-11 w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 text-sm font-medium transition focus:outline-none shadow-xs ${qcPushOnly
                     ? 'border-amber-500 bg-amber-500 text-white shadow-sm ring-2 ring-amber-500/30'
                     : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20'
@@ -448,13 +600,50 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
 
           {hasActiveFilters && (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/60 px-3 py-2.5 dark:border-blue-500/20 dark:bg-blue-500/10">
-              <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300"><Filter size={14} /> Đang lọc <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] dark:bg-blue-500/20">{activeFilterCount}</span></span>
-              {search && <Badge className="max-w-full bg-white text-blue-700 shadow-sm dark:bg-neutral-900 dark:text-blue-300"><span className="truncate">Tìm kiếm: {search}</span></Badge>}
-              {moduleFilter !== 'all' && <Badge className="bg-white text-blue-700 shadow-sm dark:bg-neutral-900 dark:text-blue-300">Module: {moduleFilter}</Badge>}
-              {statusFilter !== 'all' && <Badge className="bg-white text-blue-700 shadow-sm dark:bg-neutral-900 dark:text-blue-300">Trạng thái: {statusFilter}</Badge>}
-              {qcPushOnly && <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200 shadow-sm"><Flame size={12} className="inline mr-1 text-amber-500 fill-amber-500" /> QC Push</Badge>}
-              <button type="button" onClick={clearFilters} className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition hover:bg-white hover:text-blue-600 dark:text-gray-400 dark:hover:bg-neutral-900 dark:hover:text-blue-300">
-                <RotateCcw size={13} /> Xoá bộ lọc
+              <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                <Filter size={14} /> Đang lọc <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] dark:bg-blue-500/20">{activeFilterCount}</span>
+              </span>
+              {search && (
+                <Badge className="bg-white text-blue-700 shadow-sm dark:bg-neutral-900 dark:text-blue-300 inline-flex items-center gap-1">
+                  <span className="truncate max-w-[200px]">Tìm kiếm: {search}</span>
+                  <button type="button" onClick={() => setSearch('')} className="hover:text-red-500 ml-0.5" title="Bỏ lọc tìm kiếm"><X size={12} /></button>
+                </Badge>
+              )}
+              {epicFilter !== 'all' && (
+                <Badge className="bg-white text-indigo-700 shadow-sm dark:bg-neutral-900 dark:text-indigo-300 inline-flex items-center gap-1">
+                  <Bookmark size={12} className="text-indigo-500" />
+                  <span className="truncate max-w-[240px]">
+                    Epic: {epicFilter === '__none__' ? 'Chưa gán Epic' : (epicStats.list.find((e) => e.key === epicFilter)?.name ? `[${epicFilter}] ${epicStats.list.find((e) => e.key === epicFilter)?.name}` : epicFilter)}
+                  </span>
+                  <button type="button" onClick={() => setEpicFilter('all')} className="hover:text-red-500 ml-0.5" title="Bỏ lọc Epic"><X size={12} /></button>
+                </Badge>
+              )}
+              {severityFilter !== 'all' && (
+                <Badge className={`shadow-sm inline-flex items-center gap-1 ${severityBadgeStyle(severityFilter)}`}>
+                  <ShieldAlert size={12} />
+                  <span>Severity: {severityFilter}</span>
+                  <button type="button" onClick={() => setSeverityFilter('all')} className="hover:text-red-500 ml-0.5" title="Bỏ lọc Severity"><X size={12} /></button>
+                </Badge>
+              )}
+              {statusFilter !== 'all' && (
+                <Badge className="bg-white text-blue-700 shadow-sm dark:bg-neutral-900 dark:text-blue-300 inline-flex items-center gap-1">
+                  <span>Trạng thái: {statusFilter}</span>
+                  <button type="button" onClick={() => setStatusFilter('all')} className="hover:text-red-500 ml-0.5" title="Bỏ lọc trạng thái"><X size={12} /></button>
+                </Badge>
+              )}
+              {qcPushOnly && (
+                <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200 shadow-sm inline-flex items-center gap-1">
+                  <Flame size={12} className="text-amber-500 fill-amber-500" />
+                  <span>QC Push</span>
+                  <button type="button" onClick={() => setQcPushOnly(false)} className="hover:text-red-500 ml-0.5" title="Bỏ lọc QC Push"><X size={12} /></button>
+                </Badge>
+              )}
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-gray-500 transition hover:bg-white hover:text-blue-600 dark:text-gray-400 dark:hover:bg-neutral-900 dark:hover:text-blue-300"
+              >
+                <RotateCcw size={13} /> Xoá tất cả bộ lọc
               </button>
             </div>
           )}
@@ -481,10 +670,11 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
                 <thead className="sticky top-0 z-10 bg-gray-50 dark:bg-neutral-900">
                   <tr className="text-left border-b border-gray-100 dark:border-neutral-800">
                     <SortableTH field="key" activeField={sortField} direction={sortDirection} onSort={handleSort}>Bug ID</SortableTH>
-                    <SortableTH field="summary" activeField={sortField} direction={sortDirection} onSort={handleSort} className="w-[320px]">Summary</SortableTH>
-                    <SortableTH field="module" activeField={sortField} direction={sortDirection} onSort={handleSort} className="w-[190px]">Module</SortableTH>
-                    <SortableTH field="status" activeField={sortField} direction={sortDirection} onSort={handleSort}>Status</SortableTH>
+                    <SortableTH field="summary" activeField={sortField} direction={sortDirection} onSort={handleSort} className="w-[300px] min-w-[240px]">Summary</SortableTH>
+                    <SortableTH field="epic" activeField={sortField} direction={sortDirection} onSort={handleSort} className="w-[240px] min-w-[200px]">Epic</SortableTH>
+                    <SortableTH field="severity" activeField={sortField} direction={sortDirection} onSort={handleSort}>Severity</SortableTH>
                     <SortableTH field="priority" activeField={sortField} direction={sortDirection} onSort={handleSort}>Priority</SortableTH>
+                    <SortableTH field="status" activeField={sortField} direction={sortDirection} onSort={handleSort}>Status</SortableTH>
                     <SortableTH field="assignee" activeField={sortField} direction={sortDirection} onSort={handleSort}>Assignee</SortableTH>
                     <SortableTH field="reporter" activeField={sortField} direction={sortDirection} onSort={handleSort}>Reporter</SortableTH>
                     <SortableTH field="created" activeField={sortField} direction={sortDirection} onSort={handleSort}>Created</SortableTH>
@@ -504,42 +694,74 @@ export default function BugBacklog({ bugs = [], highlightKey }) {
                             : 'hover:bg-blue-50/50 dark:hover:bg-blue-500/5'
                         } ${highlighted ? 'ring-2 ring-blue-500 ring-offset-2 dark:ring-offset-neutral-900 bg-blue-500/10' : ''}`}
                       >
-                        <td className={`py-2 px-3 ${
+                        <td className={`py-2.5 px-3 ${
                           isQcPushBug(bug) ? 'border-l-[3.5px] border-l-amber-500 dark:border-l-amber-400 pl-2.5' : ''
                         }`}>
                           <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
                             {isQcPushBug(bug) && (
                               <Flame size={15} className="text-amber-500 fill-amber-500 shrink-0" title="QC Push" />
                             )}
-                            <a href={jiraUrl(bug.key)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">
+                            <a href={jiraUrl(bug.key)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">
                               {bug.key} <ExternalLink size={12} />
                             </a>
                           </div>
                         </td>
-                        <td className="py-2 px-3 w-[320px] max-w-[320px] truncate text-gray-700 dark:text-gray-200" title={bug.summary}>{bug.summary}</td>
-                        <td className="py-2 px-3 min-w-[190px]">
-                          <div className="flex flex-wrap gap-1.5">
+                        <td className="py-2.5 px-3 max-w-[340px] truncate text-gray-700 dark:text-gray-200" title={bug.summary}>
+                          {bug.summary}
+                        </td>
+                        <td className="py-2.5 px-3 max-w-[260px]">
+                          {bug.epic ? (
+                            <div className="flex items-center gap-1.5 group/epic">
+                              <button
+                                type="button"
+                                onClick={() => setEpicFilter(bug.epic)}
+                                title={`Lọc theo Epic: [${bug.epic}] ${bug.epicName || ''}\n(Click để lọc)`}
+                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 transition-colors text-left truncate max-w-[220px]"
+                              >
+                                <Bookmark size={11} className="shrink-0 text-indigo-500" />
+                                <span className="font-semibold shrink-0">[{bug.epic}]</span>
+                                <span className="truncate">{bug.epicName || bug.epic}</span>
+                              </button>
+                              <a
+                                href={jiraUrl(bug.epic)}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={`Mở Epic ${bug.epic} trên Jira`}
+                                className="opacity-0 group-hover/epic:opacity-100 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-opacity p-0.5 shrink-0"
+                              >
+                                <ExternalLink size={11} />
+                              </a>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-gray-400 dark:text-gray-500 italic">Chưa gán</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {bug.severity && bug.severity !== 'None' ? (
                             <button
                               type="button"
-                              onClick={() => setModuleFilter(bug.primaryModule.label)}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 hover:opacity-90"
-                              title={bug.primaryModule.name}
+                              onClick={() => setSeverityFilter(bug.severity)}
+                              title={`Lọc theo Severity: ${bug.severity} (Click để lọc)`}
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold cursor-pointer hover:opacity-85 transition-opacity ${severityBadgeStyle(bug.severity)}`}
                             >
-                              {bug.primaryModule.name}
+                              {bug.severity}
                             </button>
-                            {bug.moduleMatches.length > 1 && (
-                              <Badge className="bg-gray-100 text-gray-600 dark:bg-neutral-800 dark:text-gray-300">
-                                +{bug.moduleMatches.length - 1}
-                              </Badge>
-                            )}
-                          </div>
+                          ) : (
+                            <span className="text-xs text-gray-400 dark:text-gray-500">—</span>
+                          )}
                         </td>
-                        <td className="py-2 px-3"><Badge className={statusStyle(bug.bugStatus)}>{bug.bugStatus}</Badge></td>
-                        <td className="py-2 px-3"><span className="px-1.5 py-0.5 rounded text-xs bg-slate-100 text-slate-700 dark:bg-neutral-800 dark:text-gray-300">{bug.priority || '—'}</span></td>
-                        <td className="py-2 px-3 text-gray-500 dark:text-gray-400 whitespace-nowrap">{bug.assignee || '—'}</td>
-                        <td className="py-2 px-3 text-gray-500 dark:text-gray-400 whitespace-nowrap">{bug.reporter || '—'}</td>
-                        <td className="py-2 px-3 text-gray-500 dark:text-gray-400 whitespace-nowrap">{formatDateDMY(bug.created)}</td>
-                        <td className="py-2 px-3 whitespace-nowrap">
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="px-1.5 py-0.5 rounded text-xs bg-slate-100 text-slate-700 dark:bg-neutral-800 dark:text-gray-300">
+                            {bug.priority || '—'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <Badge className={statusStyle(bug.bugStatus)}>{bug.bugStatus}</Badge>
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-600 dark:text-gray-400 whitespace-nowrap">{bug.assignee || '—'}</td>
+                        <td className="py-2.5 px-3 text-gray-600 dark:text-gray-400 whitespace-nowrap">{bug.reporter || '—'}</td>
+                        <td className="py-2.5 px-3 text-gray-600 dark:text-gray-400 whitespace-nowrap">{formatDateDMY(bug.created)}</td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
                           {isOverdue(bug) ? (
                             <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold"><Clock3 size={12} /> {formatDateDMY(bug.duedate)}</span>
                           ) : (
