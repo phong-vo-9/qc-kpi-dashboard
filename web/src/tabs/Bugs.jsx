@@ -1,10 +1,11 @@
 import { useMemo, useState, useEffect } from 'react'
-import { Search, ExternalLink, Inbox, AlertTriangle, Bug, CalendarOff, ChevronDown, Flame, RotateCcw } from 'lucide-react'
+import { Search, ExternalLink, Inbox, AlertTriangle, Bug, CalendarOff, ChevronDown, Flame, RotateCcw, Users } from 'lucide-react'
 import { Badge, EmptyState, Panel, Stat } from '../components/ui.jsx'
 import { statusStyle } from '../lib/tokens.js'
 import { jiraUrl } from '../lib/api.js'
 import { isQcPushBug } from '../lib/bugModules.js'
 import { compareSprints } from '../lib/sprints.js'
+import { getDevShortName, getDevDisplayName, isExcludedDev, getDevTheme } from '../lib/assignee.js'
 
 export function QcPushBadge({ className = '', showText = false }) {
   return (
@@ -230,6 +231,7 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
   const [search, setSearch] = useState('')
   const [showMyBugs, setShowMyBugs] = useState(false)
   const [showQcPush, setShowQcPush] = useState(false)
+  const [selectedDev, setSelectedDev] = useState(null)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [sortField, setSortField] = useState('key')
@@ -239,6 +241,48 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
   const bugs = useMemo(() => {
     return tasks.filter((x) => x.type === 'Bug')
   }, [tasks])
+
+  // Dev Bug Statistics (applies according to active filters, excludes QC Thành)
+  const devBugStats = useMemo(() => {
+    const groups = new Map()
+
+    for (const b of bugs) {
+      const rawName = (b.assignee || '').trim()
+      // Exclude QC person (Nguyễn Phú Thành) as requested
+      if (!rawName || isExcludedDev(rawName)) continue
+
+      const key = rawName
+      const displayName = getDevDisplayName(rawName)
+      const current = groups.get(key) || {
+        key,
+        fullName: displayName,
+        shortName: getDevShortName(rawName),
+        bugCount: 0,
+        spTotal: 0,
+        qcWeightTotal: 0,
+      }
+
+      current.bugCount += 1
+      current.spTotal += Number(b.storyPoints) || 0
+      current.qcWeightTotal += Number(b.qcWeight) || 0
+
+      groups.set(key, current)
+    }
+
+    return [...groups.values()].sort((a, b) => b.bugCount - a.bugCount || b.qcWeightTotal - a.qcWeightTotal)
+  }, [bugs])
+
+  const devBugTotals = useMemo(() => {
+    return devBugStats.reduce(
+      (acc, d) => ({
+        devCount: acc.devCount + (d.key !== '__unassigned__' ? 1 : 0),
+        bugCount: acc.bugCount + d.bugCount,
+        spTotal: Math.round((acc.spTotal + d.spTotal) * 10) / 10,
+        qcWeightTotal: Math.round((acc.qcWeightTotal + d.qcWeightTotal) * 10) / 10,
+      }),
+      { devCount: 0, bugCount: 0, spTotal: 0, qcWeightTotal: 0 }
+    )
+  }, [devBugStats])
 
   const myBugCount = useMemo(() => {
     return bugs.filter((bug) => isReporterCurrentUser(bug.reporter, currentUser)).length
@@ -268,16 +312,28 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
     if (showQcPush) {
       source = source.filter(isQcPushBug)
     }
+    if (selectedDev) {
+      if (selectedDev === '__unassigned__') {
+        source = source.filter((b) => !b.assignee)
+      } else {
+        source = source.filter((b) => (b.assignee || '').trim() === selectedDev)
+      }
+    }
     if (!q) return source
-    return source.filter((t) => t.key.toLowerCase().includes(q) || (t.summary || '').toLowerCase().includes(q))
-  }, [bugs, currentUser, search, showMyBugs, showQcPush])
+    return source.filter((t) =>
+      t.key.toLowerCase().includes(q) ||
+      (t.summary || '').toLowerCase().includes(q) ||
+      (t.assignee || '').toLowerCase().includes(q) ||
+      getDevShortName(t.assignee).toLowerCase().includes(q)
+    )
+  }, [bugs, currentUser, search, showMyBugs, showQcPush, selectedDev])
 
   const handleSort = (field) => {
     if (sortField === field) {
       setSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'))
     } else {
       setSortField(field)
-      setSortDirection('asc')
+      setSortDirection(field === 'duedate' || field === 'key' || field === 'assignee' ? 'asc' : 'desc')
     }
   }
 
@@ -296,6 +352,9 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
       } else if (sortField === 'qcPush') {
         valA = isQcPushBug(a) ? 1 : 0
         valB = isQcPushBug(b) ? 1 : 0
+      } else if (sortField === 'assignee') {
+        valA = getDevShortName(a.assignee)
+        valB = getDevShortName(b.assignee)
       }
 
       if (valA === valB) return 0
@@ -312,7 +371,7 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
     })
   }, [filtered, sortField, sortDirection])
 
-  useEffect(() => setPage(1), [search, pageSize, bugs, sortField, showMyBugs, showQcPush, currentUser])
+  useEffect(() => setPage(1), [search, pageSize, bugs, sortField, showMyBugs, showQcPush, currentUser, selectedDev])
 
   const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize))
   const start = (page - 1) * pageSize
@@ -479,6 +538,114 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
         </Panel>
       </div>
 
+      {/* Dev Bug Summary Panel */}
+      {devBugStats.length > 0 && (
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200/90 dark:border-neutral-800 p-4 sm:p-5 shadow-xs transition-all">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-red-500/10 to-amber-500/15 text-red-600 dark:text-red-400 flex items-center justify-center border border-red-100 dark:border-red-500/20 shadow-2xs">
+                <Users size={16} strokeWidth={2.2} />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
+                  <span>Thống kê Bug theo Dev (Assignee)</span>
+                  <span className="text-[11px] font-semibold px-2 py-0.2 rounded-full bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300 border border-red-100 dark:border-red-500/20">
+                    {devBugTotals.devCount} Dev
+                  </span>
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Tổng hợp theo bộ lọc hiện tại · Nhấp vào thẻ Dev để lọc nhanh danh sách bug
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300 font-semibold border border-red-100 dark:border-red-500/20">
+                🐛 {devBugTotals.bugCount} Bug
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300 font-semibold border border-teal-100 dark:border-teal-500/20">
+                🎯 {devBugTotals.spTotal} SP
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 font-semibold border border-indigo-100 dark:border-indigo-500/20">
+                ⚖️ {devBugTotals.qcWeightTotal} QCW
+              </span>
+              {selectedDev && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDev(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors cursor-pointer"
+                >
+                  <RotateCcw size={12} /> Bỏ lọc Dev
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Dev Cards Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            {devBugStats.map((dev) => {
+              const isSelected = selectedDev === dev.key
+              const theme = getDevTheme(dev.fullName)
+
+              return (
+                <button
+                  key={dev.key}
+                  type="button"
+                  onClick={() => setSelectedDev(isSelected ? null : dev.key)}
+                  title={`Họ tên: ${dev.fullName}\nNhấp để ${isSelected ? 'bỏ lọc' : 'lọc theo ' + dev.fullName}`}
+                  className={`group relative text-left p-3.5 rounded-xl border transition-all duration-200 cursor-pointer overflow-hidden ${
+                    isSelected
+                      ? theme.cardSelected
+                      : `bg-white dark:bg-neutral-800/80 ${theme.cardBorder} hover:-translate-y-0.5 hover:shadow-md shadow-2xs`
+                  }`}
+                >
+                  {/* Left accent indicator */}
+                  <div className={`absolute left-0 top-0 bottom-0 w-1 ${theme.dot}`} />
+
+                  {/* Header of Card */}
+                  <div className="flex items-center justify-between gap-2 pl-1 mb-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`w-7 h-7 rounded-lg ${theme.avatarBg} font-bold text-xs flex items-center justify-center shrink-0 shadow-2xs`}>
+                        {dev.shortName.charAt(0)}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100 truncate group-hover:text-red-600 dark:group-hover:text-red-400">
+                          {dev.fullName}
+                        </div>
+                        <div className="text-[11px] text-gray-400 dark:text-gray-500 font-medium">
+                          Dev · {dev.shortName}
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                      isSelected
+                        ? 'bg-red-600 text-white shadow-xs'
+                        : `${theme.badge}`
+                    }`}>
+                      {dev.bugCount} bug{dev.bugCount !== 1 ? 's' : ''}
+                    </span>
+                  </div>
+
+                  {/* Metrics 2-cell Grid */}
+                  <div className="grid grid-cols-2 gap-2 pl-1 text-[11.5px]">
+                    <div className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-teal-50/70 dark:bg-teal-500/10 border border-teal-100/60 dark:border-teal-500/20">
+                      <span className="text-teal-700 dark:text-teal-300 font-medium">SP</span>
+                      <span className="font-bold text-teal-800 dark:text-teal-200 tabular-nums">{dev.spTotal}</span>
+                    </div>
+
+                    <div className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-100/60 dark:border-indigo-500/20">
+                      <span className="text-indigo-700 dark:text-indigo-300 font-medium">QCW</span>
+                      <span className="font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">{dev.qcWeightTotal}</span>
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Bug Table */}
       <div className="bg-white dark:bg-neutral-900 rounded-xl border border-gray-200 dark:border-neutral-800 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-gray-100 dark:border-neutral-800">
@@ -486,7 +653,7 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm theo mã Bug hoặc summary…"
+              placeholder="Tìm theo mã Bug, summary hoặc dev…"
               className="pl-9 pr-3 py-2 w-72 max-w-full text-sm rounded-lg border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             />
           </div>
@@ -520,16 +687,17 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
               <span>QC Push ({qcPushBugCount})</span>
             </button>
 
-            {(showMyBugs || showQcPush || search) && (
+            {(showMyBugs || showQcPush || selectedDev || search) && (
               <button
                 type="button"
                 onClick={() => {
                   setShowMyBugs(false)
                   setShowQcPush(false)
+                  setSelectedDev(null)
                   setSearch('')
                 }}
                 title="Xóa tất cả bộ lọc tìm kiếm và nhanh"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-neutral-700 px-2.5 py-2 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-neutral-800 dark:hover:text-gray-200 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-neutral-700 px-2.5 py-2 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-neutral-800 dark:hover:text-gray-200 transition-colors cursor-pointer"
               >
                 <RotateCcw size={13} />
                 Bỏ lọc
@@ -542,16 +710,30 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
           </div>
         </div>
 
-        {(showMyBugs || showQcPush) && (
+        {(showMyBugs || showQcPush || selectedDev) && (
           <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-amber-50/40 dark:bg-amber-500/5 border-b border-amber-100/60 dark:border-amber-500/10 text-xs text-gray-600 dark:text-gray-300">
             <span className="font-medium text-gray-500 dark:text-gray-400">Đang lọc theo:</span>
+            {selectedDev && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200 text-xs font-semibold">
+                <Users size={12} />
+                <span>Dev: <strong>{devBugStats.find((d) => d.key === selectedDev)?.fullName || selectedDev}</strong></span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDev(null)}
+                  className="hover:text-blue-950 dark:hover:text-white ml-0.5 font-bold cursor-pointer"
+                  title="Bỏ lọc Dev"
+                >
+                  ×
+                </button>
+              </span>
+            )}
             {showQcPush && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200 font-medium">
                 <Flame size={12} className="text-amber-600 fill-amber-600 dark:text-amber-400" /> Label QC Push
                 <button
                   type="button"
                   onClick={() => setShowQcPush(false)}
-                  className="hover:text-amber-950 dark:hover:text-white ml-0.5 font-bold"
+                  className="hover:text-amber-950 dark:hover:text-white ml-0.5 font-bold cursor-pointer"
                   title="Bỏ lọc QC Push"
                 >
                   ×
@@ -564,7 +746,7 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
                 <button
                   type="button"
                   onClick={() => setShowMyBugs(false)}
-                  className="hover:text-blue-950 dark:hover:text-white ml-0.5 font-bold"
+                  className="hover:text-blue-950 dark:hover:text-white ml-0.5 font-bold cursor-pointer"
                   title="Bỏ lọc Bug tôi report"
                 >
                   ×
@@ -576,8 +758,9 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
               onClick={() => {
                 setShowQcPush(false)
                 setShowMyBugs(false)
+                setSelectedDev(null)
               }}
-              className="ml-auto text-xs text-blue-600 dark:text-blue-400 hover:underline"
+              className="ml-auto text-xs text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
             >
               Hiển thị tất cả
             </button>
@@ -595,6 +778,7 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
                     <SortableTH field="key">Bug ID</SortableTH>
                     <TH className="w-[260px] max-w-[260px]">Summary</TH>
                     <SortableTH field="status">Status</SortableTH>
+                    <SortableTH field="assignee">Dev</SortableTH>
                     <SortableTH field="environment">Env</SortableTH>
                     <SortableTH field="storyPoints" className="text-right">SP</SortableTH>
                     <SortableTH field="qcWeight" className="text-right">Weight</SortableTH>
@@ -636,6 +820,22 @@ export default function Bugs({ tasks, highlightKey, onNavigateToTask, currentUse
                         </td>
                         <td className="py-2 px-3 w-[260px] max-w-[260px] truncate text-gray-700 dark:text-gray-200" title={t.summary}>{t.summary}</td>
                         <td className="py-2 px-3"><Badge className={statusStyle(t.status)}>{t.status || '—'}</Badge></td>
+                        <td className="py-2 px-3 whitespace-nowrap text-[13.5px]">
+                          {t.assignee ? (() => {
+                            const devTheme = getDevTheme(t.assignee)
+                            return (
+                              <span
+                                title={getDevDisplayName(t.assignee)}
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[12px] font-semibold ${devTheme.badge} truncate max-w-[95px] cursor-default shadow-2xs`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${devTheme.dot} shrink-0`} />
+                                <span>{getDevShortName(t.assignee)}</span>
+                              </span>
+                            )
+                          })() : (
+                            <span className="text-gray-300 dark:text-neutral-600">—</span>
+                          )}
+                        </td>
                         <td className="py-2 px-3"><EnvironmentBadge value={t.environment} /></td>
                         <td className="py-2 px-3 text-right">
                           <span className="px-1.5 py-0.5 rounded text-[13.5px] font-medium bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-300 tabular-nums">

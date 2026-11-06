@@ -1,9 +1,10 @@
 import { useMemo, useState, useEffect } from 'react'
-import { Search, ExternalLink, Inbox, AlertTriangle, Star, RefreshCw, Zap, Bot, Table2, Clock, CheckCircle2, Circle } from 'lucide-react'
+import { Search, ExternalLink, Inbox, AlertTriangle, Star, RefreshCw, Zap, Bot, Table2, Clock, CheckCircle2, Circle, Users, RotateCcw } from 'lucide-react'
 import TaskTimeManagement from './TaskTimeManagement.jsx'
 import { Badge, EmptyState } from '../components/ui.jsx'
 import { statusStyle } from '../lib/tokens.js'
 import { jiraUrl } from '../lib/api.js'
+import { getDevShortName, getDevDisplayName, isExcludedDev, getDevTheme } from '../lib/assignee.js'
 
 const formatDateDMY = (dateStr) => {
   if (!dateStr) return '—'
@@ -68,6 +69,7 @@ export default function Tasks({
   const [pageSize, setPageSize] = useState(20)
   const [sortField, setSortField] = useState('default')
   const [sortDirection, setSortDirection] = useState('asc')
+  const [selectedDev, setSelectedDev] = useState(null)
 
   const taskIssues = useMemo(() => {
     // Show Task and Support types; Bug goes to the Bugs tab
@@ -193,22 +195,81 @@ export default function Tasks({
 
   const percentReviewed = taskIssues.length > 0 ? Math.round((reviewedCount / taskIssues.length) * 100) : 0
 
+  // Dev Summary Statistics for Tab Task (applies according to active filters, excludes QC Thành)
+  const devStats = useMemo(() => {
+    const groups = new Map()
+
+    for (const t of taskIssues) {
+      const rawName = (t.assignee || '').trim()
+      // Exclude QC person (Nguyễn Phú Thành) as requested
+      if (!rawName || isExcludedDev(rawName)) continue
+
+      const key = rawName
+      const displayName = getDevDisplayName(rawName)
+      const current = groups.get(key) || {
+        key,
+        fullName: displayName,
+        shortName: getDevShortName(rawName),
+        taskCount: 0,
+        spTotal: 0,
+        qcWeightTotal: 0,
+        goalCount: 0,
+        bugSubtaskCount: 0,
+      }
+
+      current.taskCount += 1
+      current.spTotal += Number(t.storyPoints) || 0
+      current.qcWeightTotal += Number(t.qcWeight) || 0
+      const isGoal = (t.labels || []).some((l) => ['sprintgoal', 'sprint-goal'].includes(l.toLowerCase()))
+      if (isGoal) current.goalCount += 1
+      current.bugSubtaskCount += Number(t.bugCount) || 0
+
+      groups.set(key, current)
+    }
+
+    return [...groups.values()].sort((a, b) => b.taskCount - a.taskCount || b.spTotal - a.spTotal)
+  }, [taskIssues])
+
+  const devSummaryTotals = useMemo(() => {
+    return devStats.reduce(
+      (acc, d) => ({
+        devCount: acc.devCount + (d.key !== '__unassigned__' ? 1 : 0),
+        taskCount: acc.taskCount + d.taskCount,
+        spTotal: Math.round((acc.spTotal + d.spTotal) * 10) / 10,
+        qcWeightTotal: Math.round((acc.qcWeightTotal + d.qcWeightTotal) * 10) / 10,
+        goalCount: acc.goalCount + d.goalCount,
+        bugSubtaskCount: acc.bugSubtaskCount + d.bugSubtaskCount,
+      }),
+      { devCount: 0, taskCount: 0, spTotal: 0, qcWeightTotal: 0, goalCount: 0, bugSubtaskCount: 0 }
+    )
+  }, [devStats])
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return taskIssues
-    return taskIssues.filter((t) =>
+    let list = taskIssues
+    if (selectedDev) {
+      if (selectedDev === '__unassigned__') {
+        list = list.filter((t) => !t.assignee)
+      } else {
+        list = list.filter((t) => (t.assignee || '').trim() === selectedDev)
+      }
+    }
+    if (!q) return list
+    return list.filter((t) =>
       t.key.toLowerCase().includes(q) ||
       (t.summary || '').toLowerCase().includes(q) ||
-      (t.environment || '').toLowerCase().includes(q)
+      (t.environment || '').toLowerCase().includes(q) ||
+      (t.assignee || '').toLowerCase().includes(q) ||
+      getDevShortName(t.assignee).toLowerCase().includes(q)
     )
-  }, [taskIssues, search])
+  }, [taskIssues, selectedDev, search])
 
   const handleSort = (field) => {
     if (sortField === field) {
       setSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'))
     } else {
       setSortField(field)
-      setSortDirection(field === 'enddate' || field === 'duedate' || field === 'key' || field === 'scope' ? 'asc' : 'desc')
+      setSortDirection(field === 'enddate' || field === 'duedate' || field === 'key' || field === 'scope' || field === 'assignee' ? 'asc' : 'desc')
     }
   }
 
@@ -251,6 +312,9 @@ export default function Tasks({
       } else if (sortField === 'storyPoints') {
         valA = a.storyPoints || 0
         valB = b.storyPoints || 0
+      } else if (sortField === 'assignee') {
+        valA = getDevShortName(a.assignee)
+        valB = getDevShortName(b.assignee)
       }
 
       if (valA === valB) return 0
@@ -285,7 +349,7 @@ export default function Tasks({
     })
   }
 
-  useEffect(() => setPage(1), [search, pageSize, tasks, sortField])
+  useEffect(() => setPage(1), [search, pageSize, tasks, sortField, selectedDev])
 
   const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize))
   const start = (page - 1) * pageSize
@@ -395,7 +459,145 @@ export default function Tasks({
       {activeSubTab === 'time' ? (
         <TaskTimeManagement tasks={tasks} highlightKey={highlightKey} />
       ) : (
-        <div className="bg-white dark:bg-neutral-900 rounded-xl border border-gray-200 dark:border-neutral-800 shadow-sm">
+        <div className="space-y-4">
+          {/* Dev Task Summary Panel */}
+          {devStats.length > 0 && (
+            <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200/90 dark:border-neutral-800 p-4 sm:p-5 shadow-xs transition-all">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500/10 to-blue-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center border border-indigo-100 dark:border-indigo-500/20 shadow-2xs">
+                    <Users size={16} strokeWidth={2.2} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
+                      <span>Thống kê Dev (Assignee)</span>
+                      <span className="text-[11px] font-semibold px-2 py-0.2 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 border border-blue-100 dark:border-blue-500/20">
+                        {devSummaryTotals.devCount} Dev
+                      </span>
+                    </h3>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Tổng hợp theo bộ lọc hiện tại · Nhấp vào thẻ Dev để lọc nhanh danh sách task
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-neutral-800 text-gray-700 dark:text-gray-300 font-semibold border border-gray-200/70 dark:border-neutral-700">
+                    📋 {devSummaryTotals.taskCount} task
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300 font-semibold border border-teal-100 dark:border-teal-500/20">
+                    🎯 {devSummaryTotals.spTotal} SP
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300 font-semibold border border-indigo-100 dark:border-indigo-500/20">
+                    ⚖️ {devSummaryTotals.qcWeightTotal} QCW
+                  </span>
+                  {devSummaryTotals.goalCount > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 font-semibold border border-amber-200 dark:border-amber-500/20">
+                      🏆 {devSummaryTotals.goalCount} Goal
+                    </span>
+                  )}
+                  {devSummaryTotals.bugSubtaskCount > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 font-semibold border border-rose-100 dark:border-rose-500/20">
+                      🐛 {devSummaryTotals.bugSubtaskCount} Bug sub
+                    </span>
+                  )}
+                  {selectedDev && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDev(null)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw size={12} /> Bỏ lọc Dev
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Dev Cards Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                {devStats.map((dev) => {
+                  const isSelected = selectedDev === dev.key
+                  const theme = getDevTheme(dev.fullName)
+
+                  return (
+                    <button
+                      key={dev.key}
+                      type="button"
+                      onClick={() => setSelectedDev(isSelected ? null : dev.key)}
+                      title={`Họ tên: ${dev.fullName}\nNhấp để ${isSelected ? 'bỏ lọc' : 'lọc theo ' + dev.fullName}`}
+                      className={`group relative text-left p-3.5 rounded-xl border transition-all duration-200 cursor-pointer overflow-hidden ${
+                        isSelected
+                          ? theme.cardSelected
+                          : `bg-white dark:bg-neutral-800/80 ${theme.cardBorder} hover:-translate-y-0.5 hover:shadow-md shadow-2xs`
+                      }`}
+                    >
+                      {/* Left accent indicator */}
+                      <div className={`absolute left-0 top-0 bottom-0 w-1 ${theme.dot}`} />
+
+                      {/* Header of Card */}
+                      <div className="flex items-center justify-between gap-2 pl-1 mb-2.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`w-7 h-7 rounded-lg ${theme.avatarBg} font-bold text-xs flex items-center justify-center shrink-0 shadow-2xs`}>
+                            {dev.shortName.charAt(0)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100 truncate group-hover:text-blue-600 dark:group-hover:text-blue-400">
+                              {dev.fullName}
+                            </div>
+                            <div className="text-[11px] text-gray-400 dark:text-gray-500 font-medium">
+                              Dev · {dev.shortName}
+                            </div>
+                          </div>
+                        </div>
+
+                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                          isSelected
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : `${theme.badge}`
+                        }`}>
+                          {dev.taskCount} task{dev.taskCount !== 1 ? 's' : ''}
+                        </span>
+                      </div>
+
+                      {/* Metrics 4-cell Grid */}
+                      <div className="grid grid-cols-2 gap-1.5 pl-1 text-[11.5px]">
+                        <div className="flex items-center justify-between px-2 py-1 rounded-md bg-teal-50/70 dark:bg-teal-500/10 border border-teal-100/60 dark:border-teal-500/20">
+                          <span className="text-teal-700 dark:text-teal-300 font-medium">SP</span>
+                          <span className="font-bold text-teal-800 dark:text-teal-200 tabular-nums">{dev.spTotal}</span>
+                        </div>
+
+                        <div className="flex items-center justify-between px-2 py-1 rounded-md bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-100/60 dark:border-indigo-500/20">
+                          <span className="text-indigo-700 dark:text-indigo-300 font-medium">QCW</span>
+                          <span className="font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">{dev.qcWeightTotal}</span>
+                        </div>
+
+                        <div className={`flex items-center justify-between px-2 py-1 rounded-md border ${
+                          dev.goalCount > 0
+                            ? 'bg-amber-50/80 dark:bg-amber-500/10 border-amber-200/80 dark:border-amber-500/25 text-amber-800 dark:text-amber-200'
+                            : 'bg-gray-50/80 dark:bg-neutral-800/40 border-gray-100 dark:border-neutral-800 text-gray-400 dark:text-neutral-500'
+                        }`}>
+                          <span className="font-medium flex items-center gap-0.5">🏆 Goal</span>
+                          <span className="font-bold tabular-nums">{dev.goalCount}</span>
+                        </div>
+
+                        <div className={`flex items-center justify-between px-2 py-1 rounded-md border ${
+                          dev.bugSubtaskCount > 0
+                            ? 'bg-rose-50/80 dark:bg-rose-500/10 border-rose-200/80 dark:border-rose-500/25 text-rose-800 dark:text-rose-200'
+                            : 'bg-gray-50/80 dark:bg-neutral-800/40 border-gray-100 dark:border-neutral-800 text-gray-400 dark:text-neutral-500'
+                        }`}>
+                          <span className="font-medium flex items-center gap-0.5">🐛 Bug sub</span>
+                          <span className="font-bold tabular-nums">{dev.bugSubtaskCount}</span>
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Table card */}
+          <div className="bg-white dark:bg-neutral-900 rounded-xl border border-gray-200 dark:border-neutral-800 shadow-sm">
       {/* Search + count */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-gray-100 dark:border-neutral-800">
         <div className="flex flex-wrap items-center gap-3">
@@ -403,10 +605,24 @@ export default function Tasks({
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               value={search} onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm theo mã task hoặc summary…"
+              placeholder="Tìm theo mã task, summary hoặc dev…"
               className="pl-9 pr-3 py-2 w-72 max-w-full text-sm rounded-lg border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-gray-800 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             />
           </div>
+          {selectedDev && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200 text-xs font-semibold">
+              <Users size={12} />
+              <span>Dev: <strong>{devStats.find((d) => d.key === selectedDev)?.fullName || selectedDev}</strong></span>
+              <button
+                type="button"
+                onClick={() => setSelectedDev(null)}
+                className="hover:text-blue-950 dark:hover:text-white ml-0.5 font-bold cursor-pointer"
+                title="Bỏ lọc Dev"
+              >
+                ×
+              </button>
+            </span>
+          )}
           {!isActiveSprint && activeSprintNames[0] && onFilterChange && (
             <button
               type="button"
@@ -473,6 +689,7 @@ export default function Tasks({
                     </th>
                   )}
                   <TH>Summary</TH>
+                  <SortableTH field="assignee">Dev</SortableTH>
                   <SortableTH field="type">Type</SortableTH>
                   <SortableTH field="status">Status</SortableTH>
                   <TH>Q</TH>
@@ -561,6 +778,22 @@ export default function Tasks({
                       <td className="py-2 px-2 max-w-[200px] truncate text-gray-700 dark:text-gray-200 text-[13.5px]" title={t.summary}>
                         {t.summary}
                       </td>
+                      <td className="py-2 px-2 whitespace-nowrap text-[13.5px]">
+                        {t.assignee ? (() => {
+                          const devTheme = getDevTheme(t.assignee)
+                          return (
+                            <span
+                              title={getDevDisplayName(t.assignee)}
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[12px] font-semibold ${devTheme.badge} truncate max-w-[95px] cursor-default shadow-2xs`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${devTheme.dot} shrink-0`} />
+                              <span>{getDevShortName(t.assignee)}</span>
+                            </span>
+                          )
+                        })() : (
+                          <span className="text-gray-300 dark:text-neutral-600">—</span>
+                        )}
+                      </td>
                       <td className="py-2 px-2 whitespace-nowrap">
                         {t.type === 'Support'
                           ? <span className="px-1.5 py-0.5 rounded text-[13.5px] font-medium bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300 border border-purple-100 dark:border-purple-500/20">Support</span>
@@ -634,6 +867,7 @@ export default function Tasks({
           </div>
         </>
       )}
+          </div>
         </div>
       )}
     </div>
