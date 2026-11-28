@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   RotateCw,
   Settings,
@@ -6,24 +6,31 @@ import {
   ExternalLink,
   CheckCircle2,
   XCircle,
-  Layers,
-  Clock,
+  ListChecks,
+  ShieldCheck,
+  BarChart3,
 } from 'lucide-react'
 import { api } from '../../lib/api.js'
 import { Skeleton } from '../../components/ui.jsx'
-import { formatGmsDateTime } from './gms-utils.js'
 import GmsQueueBanner from './GmsQueueBanner.jsx'
+import GmsRegressionSummaryCards from './GmsRegressionSummaryCards.jsx'
 import GmsCycleList from './GmsCycleList.jsx'
+import GmsTaskSummaryCards from './GmsTaskSummaryCards.jsx'
+import GmsTaskList from './GmsTaskList.jsx'
+import GmsStabilityReport from './GmsStabilityReport.jsx'
 import GmsVideoModal from './GmsVideoModal.jsx'
 import GmsConfigModal from './GmsConfigModal.jsx'
 
 export default function GmsAutomationTab() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [activeSubTab, setActiveSubTab] = useState('regression') // 'regression' | 'task' | 'report'
+  const [lastWorkTab, setLastWorkTab] = useState('regression') // 'regression' | 'task'
   const [syncingAll, setSyncingAll] = useState(false)
   const [syncingCycleKey, setSyncingCycleKey] = useState(null)
   const [enqueuingKey, setEnqueuingKey] = useState(null)
   const [busyRunId, setBusyRunId] = useState(null)
+  const autoSyncedTasksRef = useRef(false)
 
   // Filters & expansion state
   const [search, setSearch] = useState('')
@@ -81,27 +88,46 @@ export default function GmsAutomationTab() {
     return () => clearInterval(timer)
   }, [data?.activeQueue])
 
-  // Sync all cycles from Jira Zephyr
-  const handleSyncAll = async () => {
+  // Sync all cycles for the active sub-tab from Jira Zephyr
+  const handleSyncAll = useCallback(async (targetGroup = activeSubTab) => {
     setSyncingAll(true)
     try {
       const res = await api('/api/gms-automation/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ group: targetGroup }),
       })
       if (res?.error) {
         showToast(res.error, 'error')
       } else {
         setData(res)
-        showToast('Đã đồng bộ toàn bộ 15 Cycle GMS từ Jira Zephyr!')
+        const count =
+          targetGroup === 'task'
+            ? res?.taskAutomation?.summary?.totalCycles || 17
+            : res?.summary?.totalCycles || 15
+        showToast(
+          targetGroup === 'task'
+            ? `Đã đồng bộ toàn bộ ${count} Task Cycle từ Jira Zephyr!`
+            : `Đã đồng bộ toàn bộ ${count} Regression Cycle từ Jira Zephyr!`
+        )
       }
     } catch (e) {
       showToast('Lỗi đồng bộ Jira: ' + e.message, 'error')
     } finally {
       setSyncingAll(false)
     }
-  }
+  }, [activeSubTab, showToast])
+
+  // Auto-sync task cycles once on first visit if none have been saved yet
+  useEffect(() => {
+    if (activeSubTab !== 'task' || !data || syncingAll || autoSyncedTasksRef.current) return
+    const taskList = data?.taskAutomation?.cycles || []
+    const hasAnyTaskSnap = taskList.some((c) => Boolean(c.savedAt))
+    if (taskList.length > 0 && !hasAnyTaskSnap) {
+      autoSyncedTasksRef.current = true
+      handleSyncAll('task')
+    }
+  }, [activeSubTab, data, syncingAll, handleSyncAll])
 
   // Sync a single cycle
   const handleSyncCycle = async (cycleKey) => {
@@ -226,51 +252,39 @@ export default function GmsAutomationTab() {
     setExpandedCycles((prev) => ({ ...prev, [cycleKey]: !prev[cycleKey] }))
   }, [])
 
-  const handleScrollToCycle = useCallback((cycleKey) => {
-    setExpandedCycles((prev) => ({ ...prev, [cycleKey]: true }))
-    setTimeout(() => {
-      const el = document.getElementById(`gms-cycle-${cycleKey}`)
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }
-    }, 100)
-  }, [])
-
-  // Filter cycles by search query & status filter
-  const filteredCycles = useMemo(() => {
-    const list = data?.cycles || []
-    const q = search.trim().toLowerCase()
-
-    return list.filter((cycle) => {
-      if (statusFilter === 'fail' && cycle.failCount === 0) return false
-      if (
-        statusFilter === 'pass' &&
-        (cycle.passCount === 0 || cycle.passCount < cycle.totalCases)
-      ) {
-        return false
-      }
-      if (statusFilter === 'pending' && cycle.notExecutedCount === 0) return false
-
-      if (!q) return true
-      const matchCycle =
-        cycle.cycleKey.toLowerCase().includes(q) ||
-        cycle.name.toLowerCase().includes(q) ||
-        cycle.id.toLowerCase().includes(q) ||
-        String(cycle.pipelineId || '').includes(q)
-      if (matchCycle) return true
-
-      return (cycle.cases || []).some(
-        (tc) =>
-          tc.key.toLowerCase().includes(q) ||
-          (tc.title || '').toLowerCase().includes(q) ||
-          (tc.file || '').toLowerCase().includes(q)
+  const handleScrollToCycle = useCallback(
+    (cycleKey) => {
+      const isTaskCycle = (data?.taskAutomation?.cycles || []).some(
+        (c) => c.cycleKey === cycleKey
       )
-    })
-  }, [data?.cycles, search, statusFilter])
+      setActiveSubTab(isTaskCycle ? 'task' : 'regression')
+      setExpandedCycles((prev) => ({ ...prev, [cycleKey]: true }))
+      setTimeout(() => {
+        const el = document.getElementById(`gms-cycle-${cycleKey}`)
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      }, 120)
+    },
+    [data?.taskAutomation?.cycles]
+  )
 
-  const handleExpandAll = () => {
+  const isTaskView = activeSubTab === 'task'
+  const isReportView = activeSubTab === 'report'
+
+  const handleSwitchSubTab = (tab) => {
+    if (tab === 'regression' || tab === 'task') {
+      setLastWorkTab(tab)
+    }
+    setActiveSubTab(tab)
+    setSearch('')
+    setStatusFilter('all')
+    setExpandedCycles({})
+  }
+
+  const handleExpandAll = (list = []) => {
     const next = {}
-    for (const c of filteredCycles) next[c.cycleKey] = true
+    for (const c of list) next[c.cycleKey] = true
     setExpandedCycles(next)
   }
 
@@ -287,7 +301,8 @@ export default function GmsAutomationTab() {
     )
   }
 
-  const summary = data?.summary || {}
+  const regressionSummary = data?.summary || {}
+  const taskSummary = data?.taskAutomation?.summary || {}
   const config = data?.config || {}
   const activeQueue = data?.activeQueue || []
 
@@ -307,119 +322,227 @@ export default function GmsAutomationTab() {
         </div>
       )}
 
-      {/* Top Toolbar & Summary Bar */}
-      <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200/90 dark:border-neutral-800 shadow-xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-base sm:text-lg font-bold text-gray-900 dark:text-gray-100">
-              GMS Automation CI/CD
-            </h1>
-            <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60">
-              PROD · SSD-C494..C508
-            </span>
-            <a
-              href={config.repoWebUrl || 'https://gitlab.vexere.net/anhduy.nguyen/vxr-playwright'}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
-            >
-              <GitBranch size={13} />
-              <span>{config.repoPath || 'anhduy.nguyen/vxr-playwright'}</span>
-              <ExternalLink size={11} />
-            </a>
-          </div>
-
-          {/* Compact KPI metrics */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-            <span className="inline-flex items-center gap-1">
-              <Layers size={13} className="text-gray-400" />
-              <strong className="text-gray-800 dark:text-gray-200">{summary.totalCycles || 15}</strong> Cycles ·{' '}
-              <strong className="text-gray-800 dark:text-gray-200">{summary.totalCases || 120}</strong> TC
-            </span>
-            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-              <CheckCircle2 size={13} />
-              {summary.totalPass || 0}/{summary.totalCases || 120} Pass ({summary.passRate || 0}%)
-            </span>
-            <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-medium">
-              <XCircle size={13} />
-              {summary.totalFail || 0} Fail
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Clock size={13} className="text-gray-400" />
-              Chưa chạy: {summary.totalNotExecuted || 0} TC
-            </span>
-            {summary.lastSync && (
-              <span>Đồng bộ cuối · {formatGmsDateTime(summary.lastSync)}</span>
-            )}
-          </div>
-        </div>
-
-        {/* Right buttons: Sync All + GitLab CI Settings */}
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsConfigOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs sm:text-[13px] font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-neutral-700 transition-all cursor-pointer"
+      {/* Sub-tab Switcher: Regression Modules vs Task Automation vs Stability Report */}
+      <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-neutral-900 p-1.5 rounded-2xl border border-gray-200/90 dark:border-neutral-800 shadow-xs w-fit">
+        <button
+          type="button"
+          onClick={() => handleSwitchSubTab('regression')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
+            activeSubTab === 'regression'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800'
+          }`}
+        >
+          <ShieldCheck size={15} />
+          <span>Regression Modules</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[11px] tabular-nums ${
+              activeSubTab === 'regression'
+                ? 'bg-white/20 text-white'
+                : 'bg-gray-100 dark:bg-neutral-800 text-gray-500 dark:text-gray-400'
+            }`}
           >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                config.hasToken ? 'bg-emerald-500' : 'bg-amber-500'
-              }`}
-              title={
-                config.hasToken
-                  ? 'Đã cấu hình GitLab Token'
-                  : 'Chưa cấu hình GitLab Token'
-              }
-            />
-            <Settings size={14} />
-            <span>Cấu hình CI</span>
-          </button>
+            {regressionSummary.totalCycles || 15}
+          </span>
+        </button>
 
-          <button
-            type="button"
-            disabled={syncingAll}
-            onClick={handleSyncAll}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-[13px] font-semibold shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+        <button
+          type="button"
+          onClick={() => handleSwitchSubTab('task')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
+            isTaskView
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800'
+          }`}
+        >
+          <ListChecks size={15} />
+          <span>Task Automation (Released PROD)</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[11px] tabular-nums ${
+              isTaskView
+                ? 'bg-white/20 text-white'
+                : 'bg-gray-100 dark:bg-neutral-800 text-gray-500 dark:text-gray-400'
+            }`}
           >
-            <RotateCw size={14} className={syncingAll ? 'animate-spin' : ''} />
-            <span>{syncingAll ? 'Đang đồng bộ Jira...' : 'Đồng bộ tất cả cycle'}</span>
-          </button>
-        </div>
+            {taskSummary.totalCycles || 17}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSwitchSubTab('report')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
+            isReportView
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800'
+          }`}
+        >
+          <BarChart3 size={15} />
+          <span>Báo cáo ổn định</span>
+        </button>
       </div>
 
-      {/* Top Queue & Needs-Check Banner (matches top section of reference screenshot) */}
-      <GmsQueueBanner
-        activeQueue={activeQueue}
-        repoWebUrl={config.repoWebUrl}
-        busyRunId={busyRunId}
-        onRecheck={handleRecheck}
-        onFinishError={handleFinishError}
-        onPlayJob={handlePlayJob}
-        onScrollToCycle={handleScrollToCycle}
-      />
+      {/* Top Toolbar & Summary Bar (for Regression & Task views) */}
+      {!isReportView && (
+        <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200/90 dark:border-neutral-800 shadow-xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-base sm:text-lg font-bold text-gray-900 dark:text-gray-100">
+                {isTaskView ? 'GMS Task Automation' : 'GMS Regression Automation'}
+              </h1>
+              <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60">
+                {isTaskView ? 'PROD Released · GMS-C1266..C1337' : 'PROD · SSD-C494..C508'}
+              </span>
+              <a
+                href={
+                  isTaskView
+                    ? config.productKbUrl || 'https://gitlab.vexere.net/SuongVXR/product-kb'
+                    : config.repoWebUrl || 'https://gitlab.vexere.net/anhduy.nguyen/vxr-playwright'
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                <GitBranch size={13} />
+                <span>
+                  {isTaskView
+                    ? 'SuongVXR/product-kb'
+                    : config.repoPath || 'anhduy.nguyen/vxr-playwright'}
+                </span>
+                <ExternalLink size={11} />
+              </a>
+            </div>
 
-      {/* Main Card: "Kết quả theo cycle" (matches main section of reference screenshot) */}
-      <GmsCycleList
-        cycles={filteredCycles}
-        search={search}
-        onSearchChange={setSearch}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
-        expandedCycles={expandedCycles}
-        onToggleExpand={handleToggleExpand}
-        onExpandAll={handleExpandAll}
-        onCollapseAll={handleCollapseAll}
-        syncingCycleKey={syncingCycleKey}
-        enqueuingKey={enqueuingKey}
-        onSyncCycle={handleSyncCycle}
-        onEnqueueCycle={(cycleKey) => handleEnqueue(cycleKey, 'ALL')}
-        onEnqueueCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
-        onOpenVideo={(cycle, tc) =>
-          setVideoModal({ isOpen: true, cycle, testCase: tc })
-        }
-        jiraUrl={config.jiraUrl}
-        repoWebUrl={config.repoWebUrl}
-      />
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {isTaskView
+                ? 'Theo dõi kết quả automation các task đã release PROD, phân nhóm theo Module GMS và Sprint.'
+                : 'Theo dõi kết quả Regression PROD trên 5 module GMS cốt lõi, hỗ trợ kích hoạt CI/CD và đồng bộ Jira Zephyr.'}
+            </p>
+          </div>
+
+          {/* Right buttons: Sync All + GitLab CI Settings */}
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsConfigOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs sm:text-[13px] font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-neutral-700 transition-all cursor-pointer"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  config.hasToken ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+                title={
+                  config.hasToken
+                    ? 'Đã cấu hình GitLab Token'
+                    : 'Chưa cấu hình GitLab Token'
+                }
+              />
+              <Settings size={14} />
+              <span>Cấu hình CI</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={syncingAll}
+              onClick={() => handleSyncAll(activeSubTab)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-[13px] font-semibold shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+            >
+              <RotateCw size={14} className={syncingAll ? 'animate-spin' : ''} />
+              <span>
+                {syncingAll
+                  ? 'Đang đồng bộ Jira...'
+                  : isTaskView
+                  ? 'Đồng bộ 17 cycle Task'
+                  : 'Đồng bộ 15 cycle Regression'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Top Queue & Needs-Check Banner */}
+      {!isReportView && (
+        <GmsQueueBanner
+          activeQueue={activeQueue}
+          repoWebUrl={config.repoWebUrl}
+          busyRunId={busyRunId}
+          onRecheck={handleRecheck}
+          onFinishError={handleFinishError}
+          onPlayJob={handlePlayJob}
+          onScrollToCycle={handleScrollToCycle}
+        />
+      )}
+
+      {/* Main Content */}
+      {isReportView ? (
+        <GmsStabilityReport
+          initialCategory={lastWorkTab}
+          jiraUrl={config.jiraUrl}
+          repoWebUrl={config.repoWebUrl}
+          onToast={showToast}
+        />
+      ) : isTaskView ? (
+        <>
+          <GmsTaskSummaryCards
+            summary={taskSummary}
+            statusFilter={statusFilter}
+            onSelectStatusFilter={setStatusFilter}
+          />
+          <GmsTaskList
+            allCycles={data?.taskAutomation?.cycles || []}
+            modules={taskSummary.modules || []}
+            sprints={taskSummary.sprints || []}
+            search={search}
+            onSearchChange={setSearch}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            expandedCycles={expandedCycles}
+            onToggleExpand={handleToggleExpand}
+            onExpandAll={handleExpandAll}
+            onCollapseAll={handleCollapseAll}
+            syncingCycleKey={syncingCycleKey}
+            enqueuingKey={enqueuingKey}
+            onSyncCycle={handleSyncCycle}
+            onEnqueueCycle={(cycleKey) => handleEnqueue(cycleKey, 'ALL')}
+            onEnqueueCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
+            onOpenVideo={(cycle, tc) =>
+              setVideoModal({ isOpen: true, cycle, testCase: tc })
+            }
+            jiraUrl={config.jiraUrl}
+            repoWebUrl={config.repoWebUrl}
+          />
+        </>
+      ) : (
+        <>
+          <GmsRegressionSummaryCards
+            summary={regressionSummary}
+            statusFilter={statusFilter}
+            onSelectStatusFilter={setStatusFilter}
+          />
+          <GmsCycleList
+            allCycles={data?.cycles || []}
+            modules={regressionSummary.modules || []}
+            search={search}
+            onSearchChange={setSearch}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            expandedCycles={expandedCycles}
+            onToggleExpand={handleToggleExpand}
+            onExpandAll={handleExpandAll}
+            onCollapseAll={handleCollapseAll}
+            syncingCycleKey={syncingCycleKey}
+            enqueuingKey={enqueuingKey}
+            onSyncCycle={handleSyncCycle}
+            onEnqueueCycle={(cycleKey) => handleEnqueue(cycleKey, 'ALL')}
+            onEnqueueCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
+            onOpenVideo={(cycle, tc) =>
+              setVideoModal({ isOpen: true, cycle, testCase: tc })
+            }
+            jiraUrl={config.jiraUrl}
+            repoWebUrl={config.repoWebUrl}
+          />
+        </>
+      )}
 
       {/* Video Player Modal */}
       <GmsVideoModal

@@ -5,19 +5,161 @@ import { dirname, join } from 'node:path'
 import {
   getMeta,
   setMeta,
+  getTasksByKeys,
   saveGmsCycleSnapshot,
   getGmsCycleSnapshots,
   saveGmsQueueItem,
   getGmsQueueItems,
   deleteGmsQueueItem,
+  recordGmsRunHistory,
+  getGmsRunHistory,
+  deleteGmsRunHistory,
 } from './db.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const GMS_SUITES = JSON.parse(readFileSync(join(__dirname, 'gms-suites.json'), 'utf8'))
+const GMS_TASK_CYCLES = JSON.parse(readFileSync(join(__dirname, 'gms-task-cycles.json'), 'utf8'))
 
 const DEFAULT_GITLAB_URL = 'https://gitlab.vexere.net'
 const DEFAULT_GITLAB_PROJECT_ID = '476'
 const DEFAULT_GITLAB_REPO_PATH = 'anhduy.nguyen/vxr-playwright'
+const PRODUCT_KB_REPO_URL = 'https://gitlab.vexere.net/SuongVXR/product-kb'
+
+const GMS_MODULE_LABELS = {
+  '01.tao-don-hang': 'Tạo đơn hàng',
+  '02.cap-nhat-chinh-sua-don-hang': 'Cập nhật đơn hàng',
+  '05.tim-kiem-don-hang': 'Tìm kiếm đơn hàng',
+  '12.phoi-hang': 'Phơi hàng',
+  '13.quan-ly-giao-nhan': 'Quản lý giao nhận',
+  '15.loc-don-hang': 'Lọc đơn hàng',
+  '18.bao-cao': 'Báo cáo',
+  '19.cau-hinh-he-thong': 'Cấu hình hệ thống',
+  '22.cau-hinh-don-hang': 'Cấu hình đơn hàng',
+  '27.kho-hang': 'Kho hàng',
+}
+
+const GMS_REGRESSION_META = {
+  'SSD-C507': {
+    displayName: 'Tạo đơn hàng',
+    moduleId: 'don-hang-yeu-cau',
+    moduleOrder: 1,
+    moduleLabel: 'Đơn hàng & Yêu cầu',
+  },
+  'SSD-C495': {
+    displayName: 'Cập nhật đơn hàng',
+    moduleId: 'don-hang-yeu-cau',
+    moduleOrder: 1,
+    moduleLabel: 'Đơn hàng & Yêu cầu',
+  },
+  'SSD-C508': {
+    displayName: 'Tạo và thu hồi yêu cầu',
+    moduleId: 'don-hang-yeu-cau',
+    moduleOrder: 1,
+    moduleLabel: 'Đơn hàng & Yêu cầu',
+  },
+  'SSD-C494': {
+    displayName: 'Ẩn yêu cầu khi hủy đơn',
+    moduleId: 'don-hang-yeu-cau',
+    moduleOrder: 1,
+    moduleLabel: 'Đơn hàng & Yêu cầu',
+  },
+  'SSD-C504': {
+    displayName: 'Nhập hàng',
+    moduleId: 'kho-dieu-chuyen',
+    moduleOrder: 2,
+    moduleLabel: 'Kho & Điều chuyển',
+  },
+  'SSD-C498': {
+    displayName: 'Chuyển kho',
+    moduleId: 'kho-dieu-chuyen',
+    moduleOrder: 2,
+    moduleLabel: 'Kho & Điều chuyển',
+  },
+  'SSD-C499': {
+    displayName: 'Chuyển kho mới',
+    moduleId: 'kho-dieu-chuyen',
+    moduleOrder: 2,
+    moduleLabel: 'Kho & Điều chuyển',
+  },
+  'SSD-C496': {
+    displayName: 'Chuyển hoàn',
+    moduleId: 'kho-dieu-chuyen',
+    moduleOrder: 2,
+    moduleLabel: 'Kho & Điều chuyển',
+  },
+  'SSD-C497': {
+    displayName: 'Chuyển hoàn mới',
+    moduleId: 'kho-dieu-chuyen',
+    moduleOrder: 2,
+    moduleLabel: 'Kho & Điều chuyển',
+  },
+  'SSD-C503': {
+    displayName: 'Lên hàng',
+    moduleId: 'van-chuyen-phoi-hang',
+    moduleOrder: 3,
+    moduleLabel: 'Vận chuyển & Phơi hàng',
+  },
+  'SSD-C506': {
+    displayName: 'Phơi hàng',
+    moduleId: 'van-chuyen-phoi-hang',
+    moduleOrder: 3,
+    moduleLabel: 'Vận chuyển & Phơi hàng',
+  },
+  'SSD-C501': {
+    displayName: 'Giao hàng',
+    moduleId: 'giao-nhan-giao-hang',
+    moduleOrder: 4,
+    moduleLabel: 'Giao nhận & Giao hàng',
+  },
+  'SSD-C502': {
+    displayName: 'Quản lý giao nhận',
+    moduleId: 'giao-nhan-giao-hang',
+    moduleOrder: 4,
+    moduleLabel: 'Giao nhận & Giao hàng',
+  },
+  'SSD-C505': {
+    displayName: 'Phím tắt',
+    moduleId: 'he-thong-tien-ich',
+    moduleOrder: 5,
+    moduleLabel: 'Hệ thống & Tiện ích',
+  },
+  'SSD-C500': {
+    displayName: 'Đổi mật khẩu lần đầu',
+    moduleId: 'he-thong-tien-ich',
+    moduleOrder: 5,
+    moduleLabel: 'Hệ thống & Tiện ích',
+  },
+}
+
+function resolveRegressionMeta(suite) {
+  const m = GMS_REGRESSION_META[suite.cycleKey]
+  if (m) return m
+  return {
+    displayName: suite.name,
+    moduleId: 'other',
+    moduleOrder: 99,
+    moduleLabel: 'Khác',
+  }
+}
+
+function resolveGmsModule(productKbPath = '') {
+  const m = String(productKbPath || '').match(/modules\/([^/]+)/i)
+  if (!m) {
+    return { moduleId: 'other', moduleOrder: 999, moduleLabel: 'Khác' }
+  }
+  const slug = m[1]
+  const numMatch = slug.match(/^(\d+)\./)
+  const moduleOrder = numMatch ? Number(numMatch[1]) : 999
+  if (GMS_MODULE_LABELS[slug]) {
+    return { moduleId: slug, moduleOrder, moduleLabel: GMS_MODULE_LABELS[slug] }
+  }
+  const fallbackLabel = slug
+    .replace(/^\d+\./, '')
+    .split('-')
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+    .join(' ')
+  return { moduleId: slug, moduleOrder, moduleLabel: fallbackLabel || 'Khác' }
+}
 
 function getJiraEnv() {
   return {
@@ -151,9 +293,11 @@ export function parseCiComment(comment = '') {
   const commitMatch = text.match(/\bmain\s+([a-f0-9]{7,40})/i)
   const stepsMatch = text.match(/Actual:\s*(\d+)\/(\d+)\s*bước Pass/i)
   const videoMatch = text.match(/Video:\s*([^\s.]+\.webm)/i)
+  const tagMatch = text.match(/^\[([A-Z0-9_-]+)\]/i)
 
   return {
     runId: runMatch ? runMatch[1] : null,
+    runTag: tagMatch ? tagMatch[1] : null,
     pipelineId: pipelineMatch ? Number(pipelineMatch[1]) : null,
     gitSha: commitMatch ? commitMatch[1] : null,
     passedSteps: stepsMatch ? Number(stepsMatch[1]) : null,
@@ -192,19 +336,72 @@ async function fetchJiraAtm(endpoint) {
 }
 
 export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
-  const suite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
+  const regressionSuite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
+  const taskSuite = regressionSuite ? null : GMS_TASK_CYCLES.find((s) => s.cycleKey === cycleKey)
+  const suite = regressionSuite || taskSuite
   if (!suite) throw new Error(`Không tìm thấy cycle ${cycleKey} trong danh mục GMS`)
+
+  const isTask = Boolean(taskSuite)
+  const existingSnapshots = isTask ? getGmsCycleSnapshots() : null
+  const existingSnap = isTask ? existingSnapshots[cycleKey] : null
 
   const [cycleData, resultsData, glMap] = await Promise.all([
     fetchJiraAtm(`testrun/${cycleKey}`),
     fetchJiraAtm(`testrun/${cycleKey}/testresults`),
-    gitlabPipelinesMap !== null ? Promise.resolve(gitlabPipelinesMap) : fetchLatestGitlabGmsPipelines(),
+    !isTask
+      ? gitlabPipelinesMap !== null
+        ? Promise.resolve(gitlabPipelinesMap)
+        : fetchLatestGitlabGmsPipelines()
+      : Promise.resolve({}),
   ])
 
   const cycleItems = Array.isArray(cycleData?.items) ? cycleData.items : []
   const allResults = Array.isArray(resultsData) ? resultsData : []
 
-  const mappedCases = suite.cases.map((tc) => {
+  let baseCases = suite.cases || []
+  if (isTask) {
+    // Dynamically derive test cases from Jira cycle items, caching TC titles from existing snapshot
+    const cachedByKey = new Map((existingSnap?.cases || []).map((c) => [c.key, c]))
+    const seen = new Set()
+    const orderedKeys = []
+    for (const item of cycleItems) {
+      if (item.testCaseKey && !seen.has(item.testCaseKey)) {
+        seen.add(item.testCaseKey)
+        orderedKeys.push(item.testCaseKey)
+      }
+    }
+    const missingTitleKeys = orderedKeys.filter((k) => !cachedByKey.get(k)?.title)
+    const fetchedTitles = {}
+    const titleBatchSize = 6
+    for (let i = 0; i < missingTitleKeys.length; i += titleBatchSize) {
+      const batch = missingTitleKeys.slice(i, i + titleBatchSize)
+      const settled = await Promise.allSettled(
+        batch.map(async (tcKey) => {
+          const tcData = await fetchJiraAtm(`testcase/${encodeURIComponent(tcKey)}`)
+          return { key: tcKey, name: tcData?.name || tcKey }
+        })
+      )
+      for (const s of settled) {
+        if (s.status === 'fulfilled') {
+          fetchedTitles[s.value.key] = s.value.name
+        }
+      }
+    }
+
+    baseCases = orderedKeys.map((tcKey) => {
+      const cached = cachedByKey.get(tcKey)
+      const title = fetchedTitles[tcKey] || cached?.title || cached?.name || tcKey
+      return {
+        key: tcKey,
+        name: title,
+        title,
+        file: cached?.file || '',
+        identity: cached?.identity || '',
+      }
+    })
+  }
+
+  const mappedCases = baseCases.map((tc) => {
     const item = cycleItems.find((i) => i.testCaseKey === tc.key)
     // Match latest execution by item.id, or fallback to latest matching testCaseKey
     let result = item
@@ -245,8 +442,9 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
       durationMs: Number(result?.executionTime) || 0,
       startedAt: result?.actualStartDate || null,
       endedAt: result?.actualEndDate || null,
-      comment: result?.comment || '',
+      comment: stripHtml(result?.comment || ''),
       runId: parsedMeta.runId,
+      runTag: parsedMeta.runTag,
       pipelineId: parsedMeta.pipelineId,
       gitSha: parsedMeta.gitSha,
       passedSteps: passedStepsCount,
@@ -258,7 +456,8 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
 
   const passCount = mappedCases.filter((c) => c.status === 'Pass').length
   const failCount = mappedCases.filter((c) => c.status === 'Fail').length
-  const notExecutedCount = mappedCases.length - passCount - failCount
+  const blockedCount = mappedCases.filter((c) => c.status === 'Blocked').length
+  const notExecutedCount = Math.max(0, mappedCases.length - passCount - failCount - blockedCount)
 
   // Find the most recent run across all cases in this cycle
   const executedCases = mappedCases.filter((c) => c.endedAt || c.startedAt || c.pipelineId)
@@ -274,13 +473,14 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
   let latestGitSha = latestCase?.gitSha || ''
   let latestRunAt = latestCase?.endedAt || latestCase?.startedAt || null
 
-  // Count how many TCs participated in that latest runId / pipelineId
+  // Count how many TCs participated in that latest runId / pipelineId / runTag
   let latestRunTcCount = 0
   let latestRunHadFail = false
   if (latestCase) {
     const sameRunCases = mappedCases.filter((c) => {
       if (latestCase.runId && c.runId) return c.runId === latestCase.runId
       if (latestPipelineId && c.pipelineId) return c.pipelineId === latestPipelineId
+      if (latestCase.runTag && c.runTag) return c.runTag === latestCase.runTag
       return false
     })
     latestRunTcCount = sameRunCases.length || 1
@@ -290,19 +490,21 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
   let statusNote = ''
   if (suite.blockedReason) {
     statusNote = suite.blockedReason
+  } else if (failCount > 0 || latestRunHadFail) {
+    statusNote = 'Lượt chạy lỗi'
+  } else if (blockedCount > 0) {
+    statusNote = `${blockedCount} Blocked`
   } else if (notExecutedCount > 0) {
     statusNote = `${notExecutedCount} chưa Pass/Fail`
-  } else if (latestRunHadFail) {
-    statusNote = 'Lượt chạy lỗi'
   }
 
-  // Merge newer GitLab API pipeline info if a newer pipeline exists on main (e.g., #333398, #332891)
+  // Merge newer GitLab API pipeline info if a newer pipeline exists on main (for regression suites)
   const glPipeline = glMap ? glMap[suite.cycleKey] : null
   if (glPipeline && (!latestPipelineId || glPipeline.id > latestPipelineId)) {
     latestPipelineId = glPipeline.id
     if (glPipeline.sha) latestGitSha = glPipeline.sha
     if (glPipeline.createdAt) latestRunAt = glPipeline.createdAt
-    latestRunTcCount = glPipeline.caseKey === 'ALL' ? suite.cases.length : 1
+    latestRunTcCount = glPipeline.caseKey === 'ALL' ? mappedCases.length : 1
     if (!suite.blockedReason) {
       if (glPipeline.status === 'failed') {
         statusNote = 'Lượt chạy lỗi'
@@ -318,10 +520,12 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
   const snapshot = {
     cycleKey: suite.cycleKey,
     suiteId: suite.id,
+    category: isTask ? 'task' : 'regression',
     passCount,
     failCount,
+    blockedCount,
     notExecutedCount,
-    totalCases: suite.cases.length,
+    totalCases: mappedCases.length,
     pipelineId: latestPipelineId,
     gitSha: latestGitSha,
     latestRunAt,
@@ -332,11 +536,19 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
   }
 
   saveGmsCycleSnapshot(snapshot)
+
+  // Tự động lưu lịch sử chạy vào gms_run_history nếu có kết quả thực thi mới
+  try {
+    recordSnapshotToHistory(suite, snapshot, isTask, 'sync_detected')
+  } catch (e) {
+    console.error(`Lỗi lưu lịch sử chạy ${suite.cycleKey}:`, e.message)
+  }
+
   return snapshot
 }
 
 export async function syncAllGmsCycles() {
-  // Fetch latest GitLab GMS pipelines once and pass to all cycles
+  // Fetch latest GitLab GMS pipelines once and pass to all regression cycles
   const glMap = await fetchLatestGitlabGmsPipelines()
   const results = {}
   const batchSize = 4
@@ -353,6 +565,25 @@ export async function syncAllGmsCycles() {
     })
   }
   setMeta('gms_last_sync', new Date().toISOString())
+  return results
+}
+
+export async function syncAllGmsTaskCycles() {
+  const results = {}
+  const batchSize = 4
+  for (let i = 0; i < GMS_TASK_CYCLES.length; i += batchSize) {
+    const batch = GMS_TASK_CYCLES.slice(i, i + batchSize)
+    const settled = await Promise.allSettled(batch.map((s) => syncGmsCycle(s.cycleKey, {})))
+    settled.forEach((res, idx) => {
+      const key = batch[idx].cycleKey
+      if (res.status === 'fulfilled') {
+        results[key] = res.value
+      } else {
+        console.error(`Lỗi đồng bộ task cycle ${key}:`, res.reason?.message)
+      }
+    })
+  }
+  setMeta('gms_task_last_sync', new Date().toISOString())
   return results
 }
 
@@ -477,15 +708,24 @@ export async function testGitlabConnection() {
 
 // Enqueue a cycle or single testcase run on GitLab CI
 export async function enqueueGmsRun({ cycleKey, caseKey = 'ALL' }) {
-  const suite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
+  const regressionSuite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
+  const taskSuite = regressionSuite ? null : GMS_TASK_CYCLES.find((s) => s.cycleKey === cycleKey)
+  const suite = regressionSuite || taskSuite
   if (!suite) throw new Error(`Không tìm thấy cycle ${cycleKey}`)
+  if (taskSuite && !taskSuite.ciSuiteId) {
+    throw new Error(
+      `Cycle ${cycleKey} chưa được port script CI PROD lên vxr-playwright (sẽ mở khóa ở Phase 2).`
+    )
+  }
   if (suite.blockedReason) {
     throw new Error(`Cycle ${cycleKey} đang tạm khóa: ${suite.blockedReason}`)
   }
 
-  let tcCount = suite.cases.length
+  const snapForTask = taskSuite ? getGmsCycleSnapshots()[cycleKey] : null
+  const suiteCases = taskSuite ? (snapForTask?.cases || []) : suite.cases
+  let tcCount = suiteCases.length || 1
   if (caseKey !== 'ALL') {
-    const foundTc = suite.cases.find((c) => c.key === caseKey)
+    const foundTc = suiteCases.find((c) => c.key === caseKey)
     if (!foundTc) throw new Error(`Test case ${caseKey} không thuộc cycle ${cycleKey}`)
     tcCount = 1
   }
@@ -514,12 +754,21 @@ export async function enqueueGmsRun({ cycleKey, caseKey = 'ALL' }) {
   const pipelineName =
     caseKey === 'ALL' ? `GMS-${suite.cycleKey}` : `GMS-${suite.cycleKey}-${caseKey}`
 
-  // 1. Create pipeline on GitLab with AUTOMATION_QUEUE_V1=true so test:gms-cycle is created in 'manual' state
-  const pipeline = await gitlabFetch('/pipeline', {
-    method: 'POST',
-    body: JSON.stringify({
-      ref: cfg.branch || 'main',
-      variables: [
+  // 1. Create pipeline on GitLab with AUTOMATION_QUEUE_V1=true so test job is created in 'manual' state
+  const isTaskSuite = Boolean(taskSuite)
+  const pipelineVariables = isTaskSuite
+    ? [
+        { key: 'TMS_DASHBOARD_RUN', value: 'true' },
+        { key: 'GMS_TASK_DASHBOARD_RUN', value: 'true' },
+        { key: 'AUTOMATION_QUEUE_V1', value: 'true' },
+        { key: 'TMS_PIPELINE_NAME', value: pipelineName },
+        { key: 'GMS_SUITE_KEY', value: suite.ciSuiteId || suite.id },
+        { key: 'GMS_TASK_CYCLE_KEY', value: suite.cycleKey },
+        { key: 'GMS_TASK_SPEC_FILE', value: suite.specFile || '' },
+        { key: 'GMS_RUN_ID', value: runId },
+        { key: 'GMS_CASE_KEY', value: caseKey },
+      ]
+    : [
         { key: 'TMS_DASHBOARD_RUN', value: 'true' },
         { key: 'GMS_DASHBOARD_RUN', value: 'true' },
         { key: 'AUTOMATION_QUEUE_V1', value: 'true' },
@@ -527,19 +776,30 @@ export async function enqueueGmsRun({ cycleKey, caseKey = 'ALL' }) {
         { key: 'GMS_SUITE_KEY', value: suite.id },
         { key: 'GMS_RUN_ID', value: runId },
         { key: 'GMS_CASE_KEY', value: caseKey },
-      ],
+      ]
+
+  const pipeline = await gitlabFetch('/pipeline', {
+    method: 'POST',
+    body: JSON.stringify({
+      ref: cfg.branch || 'main',
+      variables: pipelineVariables,
     }),
   })
 
   const pipelineId = pipeline?.id
   const gitSha = pipeline?.sha || ''
 
-  // 2. Find the test:gms-cycle job in the newly created pipeline
+  // 2. Find the test:gms-cycle or test:gms-task-cycle job in the newly created pipeline
+  const expectedJobName = isTaskSuite ? 'test:gms-task-cycle' : 'test:gms-cycle'
   let gmsJob = null
   try {
     const jobs = await gitlabFetch(`/pipelines/${pipelineId}/jobs`)
     if (Array.isArray(jobs)) {
-      gmsJob = jobs.find((j) => j.name === 'test:gms-cycle') || jobs[0] || null
+      gmsJob =
+        jobs.find((j) => j.name === expectedJobName) ||
+        jobs.find((j) => j.name === 'test:gms-cycle' || j.name === 'test:gms-task-cycle') ||
+        jobs[0] ||
+        null
     }
   } catch (e) {
     console.error('Lỗi lấy danh sách job của pipeline mới:', e.message)
@@ -636,7 +896,7 @@ export async function recheckGmsQueue(targetRunId = null) {
       ])
 
       const gmsJob = Array.isArray(jobs)
-        ? jobs.find((j) => j.name === 'test:gms-cycle') || jobs[0]
+        ? jobs.find((j) => j.name === 'test:gms-cycle' || j.name === 'test:gms-task-cycle') || jobs[0]
         : null
       const jobStatus = gmsJob?.status || pipeline?.status || ''
       const jobId = gmsJob?.id || item.jobId
@@ -839,10 +1099,18 @@ export function buildGmsAutomationState() {
     const effectiveRunAt = queueItem?.createdAt || snap?.latestRunAt || null
     const effectiveRunTcCount = queueItem?.tcCount || snap?.latestRunTcCount || 0
 
+    const regMeta = resolveRegressionMeta(suite)
+    const specFile = suite.cases?.[0]?.file || ''
+
     return {
       id: suite.id,
       project: suite.project,
       name: suite.name,
+      displayName: regMeta.displayName,
+      moduleId: regMeta.moduleId,
+      moduleOrder: regMeta.moduleOrder,
+      moduleLabel: regMeta.moduleLabel,
+      specFile,
       cycleKey: suite.cycleKey,
       caseDirectory: suite.caseDirectory,
       executionEnvironment: suite.executionEnvironment,
@@ -874,6 +1142,146 @@ export function buildGmsAutomationState() {
   const totalPass = cycles.reduce((sum, c) => sum + c.passCount, 0)
   const totalFail = cycles.reduce((sum, c) => sum + c.failCount, 0)
   const totalNotExecuted = cycles.reduce((sum, c) => sum + c.notExecutedCount, 0)
+  const totalBlockedSuites = cycles.filter((c) => Boolean(c.blockedReason)).length
+
+  const regModuleMap = new Map()
+  for (const c of cycles) {
+    const mKey = c.moduleId || 'other'
+    if (!regModuleMap.has(mKey)) {
+      regModuleMap.set(mKey, {
+        id: mKey,
+        label: c.moduleLabel || 'Khác',
+        order: c.moduleOrder ?? 99,
+        count: 0,
+      })
+    }
+    regModuleMap.get(mKey).count += 1
+  }
+  const regressionModules = [...regModuleMap.values()].sort((a, b) => a.order - b.order)
+
+  // Task-based automation cycles (separated from Regression modules)
+  const taskLastSync = getMeta('gms_task_last_sync')
+  const allTaskKeys = GMS_TASK_CYCLES.flatMap((s) => s.taskKeys || [])
+  const taskMetaByKey = getTasksByKeys(allTaskKeys)
+
+  const taskCycles = GMS_TASK_CYCLES.map((suite) => {
+    const snap = snapshots[suite.cycleKey] || null
+    const queueItem = activeQueue.find((q) => q.cycleKey === suite.cycleKey) || null
+
+    const cases = Array.isArray(snap?.cases) ? snap.cases : []
+    const totalTaskCases = snap ? snap.totalCases : cases.length
+    const passCount = snap ? snap.passCount : 0
+    const failCount = snap ? snap.failCount : 0
+    const blockedCount = snap ? (snap.blockedCount || 0) : 0
+    const notExecutedCount = snap ? snap.notExecutedCount : 0
+
+    let statusNote = snap?.statusNote || ''
+    if (queueItem?.status === 'needs_check') {
+      statusNote = 'Cần kiểm tra'
+    } else if (queueItem?.status === 'running') {
+      statusNote = 'Đang chạy CI/CD...'
+    } else if (queueItem?.status === 'queued') {
+      statusNote = 'Đang trong hàng chờ'
+    }
+
+    const effectivePipelineId = queueItem?.pipelineId || snap?.pipelineId || null
+    const effectiveGitSha = queueItem?.gitSha || snap?.gitSha || ''
+    const effectiveRunAt = queueItem?.createdAt || snap?.latestRunAt || null
+    const effectiveRunTcCount = queueItem?.tcCount || snap?.latestRunTcCount || 0
+    const latestRunTag = cases.find((c) => c.runTag)?.runTag || null
+
+    const taskKeys = Array.isArray(suite.taskKeys) ? suite.taskKeys : []
+    const primaryTaskKey = taskKeys[0] || null
+    const dbTask = primaryTaskKey ? taskMetaByKey[primaryTaskKey] : null
+    const taskInfo = primaryTaskKey
+      ? {
+          key: primaryTaskKey,
+          summary: dbTask?.summary || suite.name,
+          status: dbTask?.status || 'Released',
+          sprint: dbTask?.sprint || '',
+          assignedQC: dbTask?.assignedQC || '',
+          assignee: dbTask?.assignee || '',
+          enddate: dbTask?.enddate || '',
+        }
+      : null
+
+    const { moduleId, moduleOrder, moduleLabel } = resolveGmsModule(suite.productKbPath)
+
+    return {
+      id: suite.id,
+      category: 'task',
+      project: suite.project,
+      name: suite.name,
+      cycleKey: suite.cycleKey,
+      taskKeys,
+      primaryTaskKey,
+      taskInfo,
+      moduleId,
+      moduleOrder,
+      moduleLabel,
+      specFile: suite.specFile || '',
+      executionEnvironment: suite.executionEnvironment || 'prod',
+      ciSuiteId: suite.ciSuiteId || null,
+      ciReady: Boolean(suite.ciSuiteId),
+      blockedReason: suite.ciSuiteId
+        ? null
+        : 'Chờ port script CI PROD lên vxr-playwright (Phase 2)',
+      jiraCycleUrl: `${jiraEnv.url}/secure/Tests.jspa#/testPlayer/${suite.cycleKey}`,
+      productKbUrl: suite.productKbPath
+        ? `${PRODUCT_KB_REPO_URL}/-/tree/main/${suite.productKbPath}`
+        : PRODUCT_KB_REPO_URL,
+      passCount,
+      failCount,
+      blockedCount,
+      notExecutedCount,
+      totalCases: totalTaskCases,
+      pipelineId: effectivePipelineId,
+      pipelineUrl: effectivePipelineId
+        ? `${gitlabConfig.repoWebUrl}/-/pipelines/${effectivePipelineId}`
+        : null,
+      gitSha: effectiveGitSha,
+      gitCommitUrl: effectiveGitSha
+        ? `${gitlabConfig.repoWebUrl}/-/commit/${effectiveGitSha}`
+        : null,
+      latestRunTag,
+      latestRunAt: effectiveRunAt,
+      latestRunTcCount: effectiveRunTcCount,
+      savedAt: snap?.savedAt || null,
+      statusNote,
+      activeQueueItem: queueItem,
+      cases,
+    }
+  })
+
+  const taskTotalCycles = taskCycles.length
+  const taskTotalCases = taskCycles.reduce((sum, c) => sum + c.totalCases, 0)
+  const taskTotalPass = taskCycles.reduce((sum, c) => sum + c.passCount, 0)
+  const taskTotalFail = taskCycles.reduce((sum, c) => sum + c.failCount, 0)
+  const taskTotalBlocked = taskCycles.reduce((sum, c) => sum + c.blockedCount, 0)
+  const taskTotalNotExecuted = taskCycles.reduce((sum, c) => sum + c.notExecutedCount, 0)
+
+  const moduleMap = new Map()
+  const sprintMap = new Map()
+  for (const tc of taskCycles) {
+    const mKey = tc.moduleId || 'other'
+    if (!moduleMap.has(mKey)) {
+      moduleMap.set(mKey, {
+        id: mKey,
+        label: tc.moduleLabel || 'Khác',
+        order: tc.moduleOrder ?? 999,
+        count: 0,
+      })
+    }
+    moduleMap.get(mKey).count += 1
+
+    const sp = tc.taskInfo?.sprint || 'Chưa gắn Sprint'
+    sprintMap.set(sp, (sprintMap.get(sp) || 0) + 1)
+  }
+
+  const taskModules = [...moduleMap.values()].sort(
+    (a, b) => b.count - a.count || a.order - b.order
+  )
+  const taskSprints = [...sprintMap.entries()].map(([name, count]) => ({ name, count }))
 
   return {
     summary: {
@@ -882,8 +1290,10 @@ export function buildGmsAutomationState() {
       totalPass,
       totalFail,
       totalNotExecuted,
+      totalBlockedSuites,
       passRate: totalCases > 0 ? Math.round((totalPass / totalCases) * 100) : 0,
       lastSync,
+      modules: regressionModules,
     },
     config: {
       gitlabUrl: gitlabConfig.gitlabUrl,
@@ -891,11 +1301,364 @@ export function buildGmsAutomationState() {
       repoPath: gitlabConfig.repoPath,
       branch: gitlabConfig.branch,
       repoWebUrl: gitlabConfig.repoWebUrl,
+      productKbUrl: PRODUCT_KB_REPO_URL,
       hasToken: gitlabConfig.hasToken,
       jiraUrl: jiraEnv.url,
     },
     activeQueue,
     historyQueue,
     cycles,
+    taskAutomation: {
+      summary: {
+        totalCycles: taskTotalCycles,
+        totalCases: taskTotalCases,
+        totalPass: taskTotalPass,
+        totalFail: taskTotalFail,
+        totalBlocked: taskTotalBlocked,
+        totalNotExecuted: taskTotalNotExecuted,
+        passRate: taskTotalCases > 0 ? Math.round((taskTotalPass / taskTotalCases) * 100) : 0,
+        lastSync: taskLastSync,
+        modules: taskModules,
+        sprints: taskSprints,
+      },
+      productKbUrl: PRODUCT_KB_REPO_URL,
+      cycles: taskCycles,
+    },
   }
+}
+
+// ─── Run History & Stability Report (Separated: regression vs task) ─────────
+
+function buildHistoryEntryFromSnapshot(suite, snap, isTask, triggerSource = 'sync_detected', note = '') {
+  const cases = Array.isArray(snap?.cases) ? snap.cases : []
+  const passCount = Number(snap?.passCount) || 0
+  const failCount = Number(snap?.failCount) || 0
+  const blockedCount = Number(snap?.blockedCount) || 0
+  const notExecutedCount = Number(snap?.notExecutedCount) || 0
+  const totalCases = Number(snap?.totalCases) || cases.length
+  const executed = passCount + failCount + blockedCount
+  if (executed === 0 && triggerSource !== 'manual_snapshot') return null
+
+  const passRate = totalCases > 0 ? Math.round((passCount / totalCases) * 1000) / 10 : 0
+  const durationMs = cases.reduce((s, c) => s + (Number(c.durationMs) || 0), 0)
+  const failedCases = cases
+    .filter((c) => c.status === 'Fail' || c.status === 'Blocked')
+    .map((c) => ({
+      key: c.key,
+      title: c.title || c.name || c.key,
+      status: c.status,
+      passedSteps: Number(c.passedSteps) || 0,
+      totalSteps: Number(c.totalSteps) || 0,
+    }))
+
+  const regMeta = !isTask ? resolveRegressionMeta(suite) : null
+  const taskMod = isTask ? resolveGmsModule(suite.productKbPath) : null
+
+  const runAt = snap?.latestRunAt || snap?.savedAt || new Date().toISOString()
+  const runId = cases.find((c) => c.runId)?.runId || ''
+  const pipelineId = snap?.pipelineId || null
+
+  // Dedup key for auto-recorded runs so syncing twice doesn't duplicate the same run
+  let dedupKey = null
+  if (triggerSource !== 'manual_snapshot') {
+    const signature = pipelineId
+      ? `pl:${pipelineId}`
+      : runId
+      ? `run:${runId}`
+      : `ts:${runAt}|p:${passCount}|f:${failCount}|b:${blockedCount}`
+    dedupKey = `${isTask ? 'task' : 'regression'}|${suite.cycleKey}|${signature}`
+  }
+
+  return {
+    id: randomUUID(),
+    category: isTask ? 'task' : 'regression',
+    cycleKey: suite.cycleKey,
+    suiteName: isTask ? suite.name : regMeta?.displayName || suite.name,
+    moduleLabel: isTask ? taskMod?.moduleLabel || 'Khác' : regMeta?.moduleLabel || 'Khác',
+    taskKey: isTask && Array.isArray(suite.taskKeys) ? suite.taskKeys[0] || '' : '',
+    triggerSource,
+    runId,
+    pipelineId,
+    gitSha: snap?.gitSha || '',
+    passCount,
+    failCount,
+    blockedCount,
+    notExecutedCount,
+    totalCases,
+    passRate,
+    durationMs,
+    failedCases,
+    note,
+    runAt,
+    recordedAt: new Date().toISOString(),
+    dedupKey,
+  }
+}
+
+function recordSnapshotToHistory(suite, snap, isTask, triggerSource = 'sync_detected') {
+  const entry = buildHistoryEntryFromSnapshot(suite, snap, isTask, triggerSource)
+  if (!entry) return { inserted: false }
+  return recordGmsRunHistory(entry)
+}
+
+export function saveManualReportSnapshot({ category = 'regression', cycleKey = '', note = '' } = {}) {
+  const isTask = category === 'task'
+  const suites = isTask ? GMS_TASK_CYCLES : GMS_SUITES
+  const targetSuites = cycleKey
+    ? suites.filter((s) => s.cycleKey === cycleKey)
+    : suites
+  const snapshots = getGmsCycleSnapshots()
+
+  let savedCount = 0
+  for (const suite of targetSuites) {
+    const snap = snapshots[suite.cycleKey]
+    if (!snap) continue
+    // Skip suites that have 0 executed cases and are blocked
+    const executed = (snap.passCount || 0) + (snap.failCount || 0) + (snap.blockedCount || 0)
+    if (executed === 0 && suite.blockedReason) continue
+
+    const entry = buildHistoryEntryFromSnapshot(
+      suite,
+      snap,
+      isTask,
+      'manual_snapshot',
+      String(note || '').trim()
+    )
+    if (entry) {
+      // For manual snapshot, record timestamp as now so it appears at the top of the report
+      entry.runAt = new Date().toISOString()
+      recordGmsRunHistory(entry)
+      savedCount += 1
+    }
+  }
+  return { ok: true, category: isTask ? 'task' : 'regression', savedCount }
+}
+
+function toVietnamDateKey(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d)
+  const map = {}
+  for (const p of parts) map[p.type] = p.value
+  return `${map.year}-${map.month}-${map.day}`
+}
+
+export function getGmsStabilityReport({ category = 'regression', days = 30, cycleKey = '' } = {}) {
+  const safeCat = category === 'task' ? 'task' : 'regression'
+  const isTask = safeCat === 'task'
+  const suites = isTask ? GMS_TASK_CYCLES : GMS_SUITES
+
+  // Ensure existing snapshots that have never been recorded yet are seeded once into history
+  const snapshots = getGmsCycleSnapshots()
+  for (const suite of suites) {
+    const snap = snapshots[suite.cycleKey]
+    if (snap) {
+      try {
+        recordSnapshotToHistory(suite, snap, isTask, 'sync_detected')
+      } catch {}
+    }
+  }
+
+  const history = getGmsRunHistory({ category: safeCat, cycleKey, days, limit: 500 })
+
+  const totalRuns = history.length
+  const stableRuns = history.filter(
+    (h) => h.totalCases > 0 && h.failCount === 0 && h.blockedCount === 0 && h.passCount >= h.totalCases
+  ).length
+  const failedRuns = history.filter((h) => h.failCount > 0).length
+  const blockedRuns = history.filter((h) => h.failCount === 0 && h.blockedCount > 0).length
+  const avgPassRate =
+    totalRuns > 0
+      ? Math.round((history.reduce((s, h) => s + (Number(h.passRate) || 0), 0) / totalRuns) * 10) / 10
+      : 0
+  const stabilityRate = totalRuns > 0 ? Math.round((stableRuns / totalRuns) * 1000) / 10 : 0
+
+  // Daily trend (oldest -> newest)
+  const byDay = new Map()
+  for (const h of history) {
+    const dayKey = toVietnamDateKey(h.runAt) || 'N/A'
+    if (!byDay.has(dayKey)) {
+      byDay.set(dayKey, {
+        date: dayKey,
+        label: dayKey.length === 10 ? `${dayKey.slice(8, 10)}/${dayKey.slice(5, 7)}` : dayKey,
+        totalRuns: 0,
+        stableRuns: 0,
+        failedRuns: 0,
+        sumPassRate: 0,
+      })
+    }
+    const bucket = byDay.get(dayKey)
+    bucket.totalRuns += 1
+    bucket.sumPassRate += Number(h.passRate) || 0
+    if (h.failCount > 0 || h.blockedCount > 0) {
+      bucket.failedRuns += 1
+    } else if (h.totalCases > 0 && h.passCount >= h.totalCases) {
+      bucket.stableRuns += 1
+    }
+  }
+
+  const trend = [...byDay.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((b) => ({
+      date: b.date,
+      label: b.label,
+      totalRuns: b.totalRuns,
+      stableRuns: b.stableRuns,
+      failedRuns: b.failedRuns,
+      passRate: b.totalRuns > 0 ? Math.round((b.sumPassRate / b.totalRuns) * 10) / 10 : 0,
+    }))
+
+  // Per-cycle stability table + last 10 runs sparkline
+  const byCycle = new Map()
+  for (const h of history) {
+    if (!byCycle.has(h.cycleKey)) {
+      byCycle.set(h.cycleKey, {
+        cycleKey: h.cycleKey,
+        suiteName: h.suiteName,
+        moduleLabel: h.moduleLabel,
+        taskKey: h.taskKey,
+        runs: [],
+      })
+    }
+    byCycle.get(h.cycleKey).runs.push(h)
+  }
+
+  const cycleStability = [...byCycle.values()]
+    .map((entry) => {
+      const runs = entry.runs // already sorted DESC by runAt
+      const count = runs.length
+      const stable = runs.filter(
+        (r) => r.totalCases > 0 && r.failCount === 0 && r.blockedCount === 0 && r.passCount >= r.totalCases
+      ).length
+      const failCountRuns = runs.filter((r) => r.failCount > 0).length
+      const avgRate =
+        count > 0
+          ? Math.round((runs.reduce((s, r) => s + (Number(r.passRate) || 0), 0) / count) * 10) / 10
+          : 0
+      const stabPct = count > 0 ? Math.round((stable / count) * 100) : 0
+      const latest = runs[0]
+      // Last 10 runs ordered oldest -> newest for visual left-to-right timeline
+      const recentRuns = runs
+        .slice(0, 10)
+        .reverse()
+        .map((r) => ({
+          id: r.id,
+          runAt: r.runAt,
+          passCount: r.passCount,
+          failCount: r.failCount,
+          blockedCount: r.blockedCount,
+          totalCases: r.totalCases,
+          passRate: r.passRate,
+          pipelineId: r.pipelineId,
+          status:
+            r.failCount > 0
+              ? 'fail'
+              : r.blockedCount > 0
+              ? 'blocked'
+              : r.totalCases > 0 && r.passCount >= r.totalCases
+              ? 'pass'
+              : 'partial',
+        }))
+
+      return {
+        cycleKey: entry.cycleKey,
+        suiteName: entry.suiteName,
+        moduleLabel: entry.moduleLabel,
+        taskKey: entry.taskKey,
+        totalRuns: count,
+        stableRuns: stable,
+        failedRuns: failCountRuns,
+        avgPassRate: avgRate,
+        stabilityRate: stabPct,
+        latestRunAt: latest?.runAt || null,
+        latestPassRate: latest?.passRate ?? 0,
+        latestFailCount: latest?.failCount ?? 0,
+        recentRuns,
+      }
+    })
+    .sort((a, b) => a.stabilityRate - b.stabilityRate || b.failedRuns - a.failedRuns || b.totalRuns - a.totalRuns)
+
+  // Flaky / frequently failing TCs
+  const tcMap = new Map()
+  for (const h of history) {
+    for (const fc of h.failedCases || []) {
+      const k = `${h.cycleKey}|${fc.key}`
+      if (!tcMap.has(k)) {
+        tcMap.set(k, {
+          key: fc.key,
+          title: fc.title || fc.key,
+          cycleKey: h.cycleKey,
+          suiteName: h.suiteName,
+          taskKey: h.taskKey,
+          moduleLabel: h.moduleLabel,
+          failOccurrences: 0,
+          blockedOccurrences: 0,
+          lastFailedAt: h.runAt,
+        })
+      }
+      const item = tcMap.get(k)
+      if (fc.status === 'Blocked') {
+        item.blockedOccurrences += 1
+      } else {
+        item.failOccurrences += 1
+      }
+      if (h.runAt && (!item.lastFailedAt || h.runAt > item.lastFailedAt)) {
+        item.lastFailedAt = h.runAt
+      }
+    }
+  }
+
+  const flakyCases = [...tcMap.values()]
+    .map((tc) => {
+      const cycleRuns = byCycle.get(tc.cycleKey)?.runs?.length || 1
+      const totalIssues = tc.failOccurrences + tc.blockedOccurrences
+      return {
+        ...tc,
+        cycleRuns,
+        issueRate: Math.round((totalIssues / cycleRuns) * 100),
+      }
+    })
+    .sort((a, b) => b.failOccurrences - a.failOccurrences || b.blockedOccurrences - a.blockedOccurrences)
+    .slice(0, 20)
+
+  const cycleOptions = suites.map((s) => {
+    const regMeta = !isTask ? resolveRegressionMeta(s) : null
+    return {
+      cycleKey: s.cycleKey,
+      label: isTask
+        ? `${(s.taskKeys && s.taskKeys[0]) || s.cycleKey} — ${s.name}`
+        : `${s.cycleKey} — ${regMeta?.displayName || s.name}`,
+      moduleLabel: isTask ? resolveGmsModule(s.productKbPath).moduleLabel : regMeta?.moduleLabel || 'Khác',
+    }
+  })
+
+  return {
+    category: safeCat,
+    days: Number(days) || 0,
+    cycleKey: cycleKey || 'all',
+    overview: {
+      totalRuns,
+      stableRuns,
+      failedRuns,
+      blockedRuns,
+      avgPassRate,
+      stabilityRate,
+      flakyCount: flakyCases.length,
+    },
+    trend,
+    cycleStability,
+    flakyCases,
+    history: history.slice(0, 150),
+    cycleOptions,
+  }
+}
+
+export function removeGmsReportEntry(id) {
+  return deleteGmsRunHistory(id)
 }

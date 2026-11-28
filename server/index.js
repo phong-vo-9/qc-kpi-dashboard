@@ -10,6 +10,7 @@ import {
   buildGmsAutomationState,
   syncGmsCycle,
   syncAllGmsCycles,
+  syncAllGmsTaskCycles,
   getExecutionAttachments,
   streamVideoAttachment,
   getGmsGitlabConfig,
@@ -19,6 +20,9 @@ import {
   recheckGmsQueue,
   playGmsQueueJob,
   finishGmsErrorRun,
+  getGmsStabilityReport,
+  saveManualReportSnapshot,
+  removeGmsReportEntry,
 } from './gms-automation.js'
 
 const app = express()
@@ -1731,12 +1735,14 @@ app.get('/api/gms-automation/state', async (req, res) => {
   }
 })
 
-// Đồng bộ 1 Cycle hoặc toàn bộ 15 Cycle GMS từ Jira Zephyr
+// Đồng bộ 1 Cycle hoặc toàn bộ nhóm Cycle (regression / task) từ Jira Zephyr
 app.post('/api/gms-automation/sync', async (req, res) => {
   try {
-    const { cycleKey } = req.body || {}
+    const { cycleKey, group } = req.body || {}
     if (cycleKey) {
       await syncGmsCycle(cycleKey)
+    } else if (group === 'task') {
+      await syncAllGmsTaskCycles()
     } else {
       await syncAllGmsCycles()
     }
@@ -1869,6 +1875,41 @@ app.post('/api/gms-automation/test-connection', async (req, res) => {
     res.json(result)
   } catch (e) {
     res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// Lấy báo cáo độ ổn định & lịch sử chạy (tách riêng regression và task)
+app.get('/api/gms-automation/reports', (req, res) => {
+  try {
+    const category = req.query.category === 'task' ? 'task' : 'regression'
+    const days = req.query.days !== undefined ? Number(req.query.days) : 30
+    const cycleKey = String(req.query.cycleKey || '').trim()
+    const report = getGmsStabilityReport({ category, days, cycleKey })
+    res.json(report)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lưu báo cáo thủ công (snapshot hiện tại của nhóm regression hoặc task)
+app.post('/api/gms-automation/reports/snapshot', (req, res) => {
+  try {
+    const { category = 'regression', cycleKey = '', note = '' } = req.body || {}
+    const safeCategory = category === 'task' ? 'task' : 'regression'
+    const result = saveManualReportSnapshot({ category: safeCategory, cycleKey, note })
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Xóa 1 bản ghi lịch sử báo cáo
+app.delete('/api/gms-automation/reports/:id', (req, res) => {
+  try {
+    removeGmsReportEntry(req.params.id)
+    res.json({ ok: true })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
   }
 })
 

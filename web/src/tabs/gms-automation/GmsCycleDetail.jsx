@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   XCircle,
   MinusCircle,
+  AlertTriangle,
 } from 'lucide-react'
 import { formatGmsDateTime, formatDuration } from './gms-utils.js'
 
@@ -30,6 +31,14 @@ function StatusPill({ status }) {
       </span>
     )
   }
+  if (status === 'Blocked') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200/70 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60">
+        <AlertTriangle size={12} />
+        Blocked
+      </span>
+    )
+  }
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-gray-100 text-gray-600 border border-gray-200/70 dark:bg-neutral-800 dark:text-gray-400 dark:border-neutral-700">
       <MinusCircle size={12} />
@@ -40,6 +49,7 @@ function StatusPill({ status }) {
 
 export default function GmsCycleDetail({
   cycle,
+  embedded = false,
   jiraUrl = 'https://jira.vexere.net',
   repoWebUrl = 'https://gitlab.vexere.net/anhduy.nguyen/vxr-playwright',
   enqueuingKey = null,
@@ -56,7 +66,13 @@ export default function GmsCycleDetail({
   const isCycleBlocked = Boolean(cycle?.blockedReason) || Boolean(cycle?.activeQueueItem)
 
   return (
-    <div className="mt-3 ml-6 rounded-xl border border-gray-200/80 dark:border-neutral-800 bg-gray-50/70 dark:bg-neutral-950/60 overflow-hidden divide-y divide-gray-200/70 dark:divide-neutral-800/80">
+    <div
+      className={
+        embedded
+          ? 'rounded-xl border border-gray-200/80 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden divide-y divide-gray-200/70 dark:divide-neutral-800/80'
+          : 'mt-3 ml-6 rounded-xl border border-gray-200/80 dark:border-neutral-800 bg-gray-50/70 dark:bg-neutral-950/60 overflow-hidden divide-y divide-gray-200/70 dark:divide-neutral-800/80'
+      }
+    >
       {cases.map((tc, idx) => {
         const isStepsOpen = Boolean(expandedStepsMap[tc.key])
         const hasSteps = Array.isArray(tc.steps) && tc.steps.length > 0
@@ -85,10 +101,17 @@ export default function GmsCycleDetail({
                     <ExternalLink size={11} />
                   </a>
                   <StatusPill status={tc.status} />
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-gray-200/60 dark:bg-neutral-800 text-gray-600 dark:text-gray-400">
-                    <FileCode2 size={11} />
-                    {tc.file}
-                  </span>
+                  {tc.file && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-gray-200/60 dark:bg-neutral-800 text-gray-600 dark:text-gray-400">
+                      <FileCode2 size={11} />
+                      {tc.file}
+                    </span>
+                  )}
+                  {tc.runTag && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-indigo-50 text-indigo-700 border border-indigo-200/60 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/60">
+                      {tc.runTag}
+                    </span>
+                  )}
                 </div>
 
                 <div className="text-xs sm:text-[13px] font-medium text-gray-800 dark:text-gray-200 leading-relaxed">

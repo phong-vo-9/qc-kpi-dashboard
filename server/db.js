@@ -188,6 +188,38 @@ try { db.exec('ALTER TABLE bug_backlog ADD COLUMN severity TEXT;'); } catch (e) 
 try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_first_response_detail TEXT;'); } catch (e) { }
 try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_resolution_detail TEXT;'); } catch (e) { }
 try { db.exec("ALTER TABLE issues ADD COLUMN images TEXT DEFAULT '[]';"); } catch (e) { }
+try { db.exec("ALTER TABLE gms_cycle_snapshots ADD COLUMN category TEXT DEFAULT 'regression';"); } catch (e) { }
+try { db.exec('ALTER TABLE gms_cycle_snapshots ADD COLUMN blocked_count INTEGER DEFAULT 0;'); } catch (e) { }
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS gms_run_history (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL DEFAULT 'regression',
+  cycle_key TEXT NOT NULL,
+  suite_name TEXT DEFAULT '',
+  module_label TEXT DEFAULT '',
+  task_key TEXT DEFAULT '',
+  trigger_source TEXT DEFAULT 'sync_detected',
+  run_id TEXT DEFAULT '',
+  pipeline_id INTEGER,
+  git_sha TEXT DEFAULT '',
+  pass_count INTEGER DEFAULT 0,
+  fail_count INTEGER DEFAULT 0,
+  blocked_count INTEGER DEFAULT 0,
+  not_executed_count INTEGER DEFAULT 0,
+  total_cases INTEGER DEFAULT 0,
+  pass_rate REAL DEFAULT 0,
+  duration_ms INTEGER DEFAULT 0,
+  failed_cases_json TEXT DEFAULT '[]',
+  note TEXT DEFAULT '',
+  run_at TEXT,
+  recorded_at TEXT NOT NULL,
+  dedup_key TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_gms_run_history_cat_time ON gms_run_history(category, run_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gms_run_history_cycle ON gms_run_history(cycle_key);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gms_run_history_dedup ON gms_run_history(dedup_key);
+`)
 
 const ISSUE_COLUMNS = 'key,summary,status,priority,assignee,assignedQC,qcWeight,storyPoints,environment,labels,project,component,created,updated,duedate,bugCount,sprint,type,enddate,reporter,linkedTask,planSeconds,loggedSeconds,epic,epicName,severity'
 const ISSUE_VALUES = '@key,@summary,@status,@priority,@assignee,@assignedQC,@qcWeight,@storyPoints,@environment,@labels,@project,@component,@created,@updated,@duedate,@bugCount,@sprint,@type,@enddate,@reporter,@linkedTask,@planSeconds,@loggedSeconds,@epic,@epicName,@severity'
@@ -251,6 +283,23 @@ export function saveBugBacklog(tasks, projectFilter) {
 
 export function getTasks() {
   return db.prepare('SELECT * FROM tasks').all().map((r) => ({ ...r, labels: JSON.parse(r.labels || '[]') }))
+}
+
+export function getTasksByKeys(keys = []) {
+  const uniqueKeys = [...new Set((keys || []).filter(Boolean))]
+  if (uniqueKeys.length === 0) return {}
+  const placeholders = uniqueKeys.map(() => '?').join(',')
+  const rows = db
+    .prepare(
+      `SELECT key, summary, status, priority, assignee, assignedQC, sprint, enddate, component
+       FROM tasks WHERE key IN (${placeholders})`
+    )
+    .all(...uniqueKeys)
+  const map = {}
+  for (const r of rows) {
+    map[r.key] = r
+  }
+  return map
 }
 
 export function getBugBacklog() {
@@ -1075,16 +1124,18 @@ export function saveGmsCycleSnapshot(snapshot) {
   const now = new Date().toISOString()
   db.prepare(`
     INSERT INTO gms_cycle_snapshots (
-      cycle_key, suite_id, pass_count, fail_count, not_executed_count, total_cases,
+      cycle_key, suite_id, category, pass_count, fail_count, blocked_count, not_executed_count, total_cases,
       pipeline_id, git_sha, latest_run_at, latest_run_tc_count, status_note, cases_json, saved_at
     ) VALUES (
-      @cycle_key, @suite_id, @pass_count, @fail_count, @not_executed_count, @total_cases,
+      @cycle_key, @suite_id, @category, @pass_count, @fail_count, @blocked_count, @not_executed_count, @total_cases,
       @pipeline_id, @git_sha, @latest_run_at, @latest_run_tc_count, @status_note, @cases_json, @saved_at
     )
     ON CONFLICT(cycle_key) DO UPDATE SET
       suite_id = @suite_id,
+      category = @category,
       pass_count = @pass_count,
       fail_count = @fail_count,
+      blocked_count = @blocked_count,
       not_executed_count = @not_executed_count,
       total_cases = @total_cases,
       pipeline_id = @pipeline_id,
@@ -1097,8 +1148,10 @@ export function saveGmsCycleSnapshot(snapshot) {
   `).run({
     cycle_key: snapshot.cycleKey,
     suite_id: snapshot.suiteId || '',
+    category: snapshot.category || 'regression',
     pass_count: Number(snapshot.passCount) || 0,
     fail_count: Number(snapshot.failCount) || 0,
+    blocked_count: Number(snapshot.blockedCount) || 0,
     not_executed_count: Number(snapshot.notExecutedCount) || 0,
     total_cases: Number(snapshot.totalCases) || 0,
     pipeline_id: snapshot.pipelineId ? Number(snapshot.pipelineId) : null,
@@ -1124,8 +1177,10 @@ export function getGmsCycleSnapshots() {
     map[r.cycle_key] = {
       cycleKey: r.cycle_key,
       suiteId: r.suite_id,
+      category: r.category || 'regression',
       passCount: r.pass_count,
       failCount: r.fail_count,
+      blockedCount: r.blocked_count || 0,
       notExecutedCount: r.not_executed_count,
       totalCases: r.total_cases,
       pipelineId: r.pipeline_id,
@@ -1198,6 +1253,119 @@ export function getGmsQueueItems() {
 
 export function deleteGmsQueueItem(runId) {
   return db.prepare('DELETE FROM gms_run_queue WHERE run_id = ?').run(runId)
+}
+
+export function recordGmsRunHistory(entry) {
+  const now = new Date().toISOString()
+  const info = db
+    .prepare(
+      `
+      INSERT INTO gms_run_history (
+        id, category, cycle_key, suite_name, module_label, task_key,
+        trigger_source, run_id, pipeline_id, git_sha,
+        pass_count, fail_count, blocked_count, not_executed_count, total_cases, pass_rate,
+        duration_ms, failed_cases_json, note, run_at, recorded_at, dedup_key
+      ) VALUES (
+        @id, @category, @cycle_key, @suite_name, @module_label, @task_key,
+        @trigger_source, @run_id, @pipeline_id, @git_sha,
+        @pass_count, @fail_count, @blocked_count, @not_executed_count, @total_cases, @pass_rate,
+        @duration_ms, @failed_cases_json, @note, @run_at, @recorded_at, @dedup_key
+      )
+      ON CONFLICT(dedup_key) DO NOTHING
+    `
+    )
+    .run({
+      id: entry.id,
+      category: entry.category === 'task' ? 'task' : 'regression',
+      cycle_key: entry.cycleKey,
+      suite_name: entry.suiteName || '',
+      module_label: entry.moduleLabel || '',
+      task_key: entry.taskKey || '',
+      trigger_source: entry.triggerSource || 'sync_detected',
+      run_id: entry.runId || '',
+      pipeline_id: entry.pipelineId ? Number(entry.pipelineId) : null,
+      git_sha: entry.gitSha || '',
+      pass_count: Number(entry.passCount) || 0,
+      fail_count: Number(entry.failCount) || 0,
+      blocked_count: Number(entry.blockedCount) || 0,
+      not_executed_count: Number(entry.notExecutedCount) || 0,
+      total_cases: Number(entry.totalCases) || 0,
+      pass_rate: Number(entry.passRate) || 0,
+      duration_ms: Number(entry.durationMs) || 0,
+      failed_cases_json:
+        typeof entry.failedCases === 'string'
+          ? entry.failedCases
+          : JSON.stringify(entry.failedCases || []),
+      note: entry.note || '',
+      run_at: entry.runAt || now,
+      recorded_at: entry.recordedAt || now,
+      dedup_key: entry.dedupKey || null,
+    })
+  return { inserted: info.changes > 0, id: entry.id }
+}
+
+export function getGmsRunHistory({ category = 'regression', cycleKey = '', days = 30, limit = 500 } = {}) {
+  const conditions = ['category = ?']
+  const params = [category === 'task' ? 'task' : 'regression']
+
+  if (cycleKey && cycleKey !== 'all') {
+    conditions.push('cycle_key = ?')
+    params.push(cycleKey)
+  }
+
+  const daysNum = Number(days)
+  if (daysNum > 0) {
+    const cutoff = new Date(Date.now() - daysNum * 24 * 60 * 60 * 1000).toISOString()
+    conditions.push('COALESCE(run_at, recorded_at) >= ?')
+    params.push(cutoff)
+  }
+
+  const sql = `
+    SELECT * FROM gms_run_history
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY COALESCE(run_at, recorded_at) DESC, recorded_at DESC
+    LIMIT ?
+  `
+  params.push(Math.max(1, Math.min(2000, Number(limit) || 500)))
+
+  return db
+    .prepare(sql)
+    .all(...params)
+    .map((r) => {
+      let failedCases = []
+      try {
+        failedCases = r.failed_cases_json ? JSON.parse(r.failed_cases_json) : []
+      } catch {
+        failedCases = []
+      }
+      return {
+        id: r.id,
+        category: r.category,
+        cycleKey: r.cycle_key,
+        suiteName: r.suite_name,
+        moduleLabel: r.module_label,
+        taskKey: r.task_key,
+        triggerSource: r.trigger_source,
+        runId: r.run_id,
+        pipelineId: r.pipeline_id,
+        gitSha: r.git_sha,
+        passCount: r.pass_count,
+        failCount: r.fail_count,
+        blockedCount: r.blocked_count || 0,
+        notExecutedCount: r.not_executed_count,
+        totalCases: r.total_cases,
+        passRate: r.pass_rate,
+        durationMs: r.duration_ms || 0,
+        failedCases,
+        note: r.note || '',
+        runAt: r.run_at || r.recorded_at,
+        recordedAt: r.recorded_at,
+      }
+    })
+}
+
+export function deleteGmsRunHistory(id) {
+  return db.prepare('DELETE FROM gms_run_history WHERE id = ?').run(id)
 }
 
 export default db
