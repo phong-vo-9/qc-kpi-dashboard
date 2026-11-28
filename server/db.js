@@ -13,14 +13,18 @@ CREATE TABLE IF NOT EXISTS tasks (
   summary TEXT, status TEXT, priority TEXT, assignee TEXT, assignedQC TEXT,
   qcWeight REAL, storyPoints REAL, environment TEXT, labels TEXT, project TEXT, component TEXT,
   created TEXT, updated TEXT, duedate TEXT, bugCount INTEGER,
-  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT
+  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT,
+  planSeconds REAL DEFAULT 0, loggedSeconds REAL DEFAULT 0,
+  epic TEXT, epicName TEXT, severity TEXT
 );
 CREATE TABLE IF NOT EXISTS bug_backlog (
   key TEXT PRIMARY KEY,
   summary TEXT, status TEXT, priority TEXT, assignee TEXT, assignedQC TEXT,
   qcWeight REAL, storyPoints REAL, environment TEXT, labels TEXT, project TEXT, component TEXT,
   created TEXT, updated TEXT, duedate TEXT, bugCount INTEGER,
-  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT
+  sprint TEXT, type TEXT, enddate TEXT, reporter TEXT, linkedTask TEXT,
+  planSeconds REAL DEFAULT 0, loggedSeconds REAL DEFAULT 0,
+  epic TEXT, epicName TEXT, severity TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS clear_docs (
@@ -41,6 +45,20 @@ CREATE TABLE IF NOT EXISTS clear_doc_task_status (
   task_key TEXT PRIMARY KEY,
   status TEXT DEFAULT 'not_needed',
   note TEXT,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS improve_docs (
+  id TEXT PRIMARY KEY,
+  origin_task_key TEXT NOT NULL,
+  target_task_key TEXT,
+  slack_url TEXT,
+  content TEXT NOT NULL,
+  resolution TEXT,
+  project TEXT NOT NULL,
+  sprint TEXT,
+  quarter TEXT,
+  year INTEGER,
+  created_at TEXT,
   updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS its_tickets (
@@ -86,31 +104,125 @@ CREATE TABLE IF NOT EXISTS non_its_feedbacks (
   created_at TEXT,
   updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS release_history (
+  id TEXT PRIMARY KEY,
+  team_name TEXT,
+  task_keys TEXT,
+  mention_tag TEXT,
+  notification_msg TEXT,
+  scope_msg TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS issues (
+  id TEXT PRIMARY KEY,
+  created_date TEXT NOT NULL,
+  title TEXT,
+  content TEXT NOT NULL,
+  images TEXT DEFAULT '[]',
+  links TEXT DEFAULT '[]',
+  solution TEXT,
+  status TEXT DEFAULT 'open',
+  priority TEXT DEFAULT 'medium',
+  project TEXT DEFAULT 'GOP',
+  assignee TEXT,
+  created_at TEXT,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS gms_cycle_snapshots (
+  cycle_key TEXT PRIMARY KEY,
+  suite_id TEXT,
+  pass_count INTEGER DEFAULT 0,
+  fail_count INTEGER DEFAULT 0,
+  not_executed_count INTEGER DEFAULT 0,
+  total_cases INTEGER DEFAULT 0,
+  pipeline_id INTEGER,
+  git_sha TEXT,
+  latest_run_at TEXT,
+  latest_run_tc_count INTEGER DEFAULT 0,
+  status_note TEXT,
+  cases_json TEXT DEFAULT '[]',
+  saved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS gms_run_queue (
+  run_id TEXT PRIMARY KEY,
+  cycle_key TEXT NOT NULL,
+  suite_id TEXT NOT NULL,
+  suite_name TEXT,
+  case_key TEXT DEFAULT 'ALL',
+  tc_count INTEGER DEFAULT 0,
+  pipeline_id INTEGER,
+  job_id INTEGER,
+  git_sha TEXT,
+  status TEXT DEFAULT 'queued',
+  warning_msg TEXT,
+  synced INTEGER DEFAULT 0,
+  created_at TEXT,
+  updated_at TEXT
+);
 `)
 
-try { db.exec('ALTER TABLE tasks ADD COLUMN sprint TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN type TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN enddate TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN reporter TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN linkedTask TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN storyPoints REAL;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN environment TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN sprint TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN type TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN enddate TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN reporter TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN linkedTask TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN storyPoints REAL;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN environment TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_first_response_detail TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_resolution_detail TEXT;'); } catch (e) {}
+try { db.exec('ALTER TABLE tasks ADD COLUMN sprint TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN type TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN enddate TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN reporter TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN linkedTask TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN storyPoints REAL;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN environment TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN sprint TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN type TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN enddate TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN reporter TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN linkedTask TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN storyPoints REAL;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN environment TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN epic TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN epicName TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN severity TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epic TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epicName TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN severity TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_first_response_detail TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_resolution_detail TEXT;'); } catch (e) { }
+try { db.exec("ALTER TABLE issues ADD COLUMN images TEXT DEFAULT '[]';"); } catch (e) { }
+try { db.exec("ALTER TABLE gms_cycle_snapshots ADD COLUMN category TEXT DEFAULT 'regression';"); } catch (e) { }
+try { db.exec('ALTER TABLE gms_cycle_snapshots ADD COLUMN blocked_count INTEGER DEFAULT 0;'); } catch (e) { }
 
-const ISSUE_COLUMNS = 'key,summary,status,priority,assignee,assignedQC,qcWeight,storyPoints,environment,labels,project,component,created,updated,duedate,bugCount,sprint,type,enddate,reporter,linkedTask,planSeconds,loggedSeconds'
-const ISSUE_VALUES = '@key,@summary,@status,@priority,@assignee,@assignedQC,@qcWeight,@storyPoints,@environment,@labels,@project,@component,@created,@updated,@duedate,@bugCount,@sprint,@type,@enddate,@reporter,@linkedTask,@planSeconds,@loggedSeconds'
+db.exec(`
+CREATE TABLE IF NOT EXISTS gms_run_history (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL DEFAULT 'regression',
+  cycle_key TEXT NOT NULL,
+  suite_name TEXT DEFAULT '',
+  module_label TEXT DEFAULT '',
+  task_key TEXT DEFAULT '',
+  trigger_source TEXT DEFAULT 'sync_detected',
+  run_id TEXT DEFAULT '',
+  pipeline_id INTEGER,
+  git_sha TEXT DEFAULT '',
+  pass_count INTEGER DEFAULT 0,
+  fail_count INTEGER DEFAULT 0,
+  blocked_count INTEGER DEFAULT 0,
+  not_executed_count INTEGER DEFAULT 0,
+  total_cases INTEGER DEFAULT 0,
+  pass_rate REAL DEFAULT 0,
+  duration_ms INTEGER DEFAULT 0,
+  failed_cases_json TEXT DEFAULT '[]',
+  note TEXT DEFAULT '',
+  run_at TEXT,
+  recorded_at TEXT NOT NULL,
+  dedup_key TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_gms_run_history_cat_time ON gms_run_history(category, run_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gms_run_history_cycle ON gms_run_history(cycle_key);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gms_run_history_dedup ON gms_run_history(dedup_key);
+`)
+
+const ISSUE_COLUMNS = 'key,summary,status,priority,assignee,assignedQC,qcWeight,storyPoints,environment,labels,project,component,created,updated,duedate,bugCount,sprint,type,enddate,reporter,linkedTask,planSeconds,loggedSeconds,epic,epicName,severity'
+const ISSUE_VALUES = '@key,@summary,@status,@priority,@assignee,@assignedQC,@qcWeight,@storyPoints,@environment,@labels,@project,@component,@created,@updated,@duedate,@bugCount,@sprint,@type,@enddate,@reporter,@linkedTask,@planSeconds,@loggedSeconds,@epic,@epicName,@severity'
 
 const insertTasks = db.prepare(`
 INSERT INTO tasks (${ISSUE_COLUMNS})
@@ -142,6 +254,9 @@ function persistIssues(table, rows, projectFilter) {
         linkedTask: r.linkedTask || '',
         planSeconds: Number(r.planSeconds) || 0,
         loggedSeconds: Number(r.loggedSeconds) || 0,
+        epic: r.epic || '',
+        epicName: r.epicName || '',
+        severity: r.severity || '',
       })
     }
   })
@@ -168,6 +283,23 @@ export function saveBugBacklog(tasks, projectFilter) {
 
 export function getTasks() {
   return db.prepare('SELECT * FROM tasks').all().map((r) => ({ ...r, labels: JSON.parse(r.labels || '[]') }))
+}
+
+export function getTasksByKeys(keys = []) {
+  const uniqueKeys = [...new Set((keys || []).filter(Boolean))]
+  if (uniqueKeys.length === 0) return {}
+  const placeholders = uniqueKeys.map(() => '?').join(',')
+  const rows = db
+    .prepare(
+      `SELECT key, summary, status, priority, assignee, assignedQC, sprint, enddate, component
+       FROM tasks WHERE key IN (${placeholders})`
+    )
+    .all(...uniqueKeys)
+  const map = {}
+  for (const r of rows) {
+    map[r.key] = r
+  }
+  return map
 }
 
 export function getBugBacklog() {
@@ -280,6 +412,189 @@ export function setClearDocTaskStatus(taskKey, status = 'not_needed', note = '')
 
 export function deleteClearDocTaskStatus(taskKey) {
   return db.prepare('DELETE FROM clear_doc_task_status WHERE task_key = ?').run(taskKey)
+}
+
+export function getImproveDocs(filters = {}) {
+  let query = 'SELECT * FROM improve_docs'
+  const conditions = []
+  const params = []
+
+  if (filters.project && filters.project !== 'all') {
+    conditions.push('project = ?')
+    params.push(filters.project)
+  }
+  if (filters.quarter && filters.quarter !== 'all') {
+    conditions.push('quarter = ?')
+    params.push(filters.quarter)
+  }
+  if (filters.year && filters.year !== 'all') {
+    conditions.push('year = ?')
+    params.push(Number(filters.year))
+  }
+  if (filters.sprint && filters.sprint !== 'all') {
+    conditions.push('sprint = ?')
+    params.push(filters.sprint)
+  }
+  if (filters.hasTargetCard === 'yes') {
+    conditions.push("target_task_key IS NOT NULL AND TRIM(target_task_key) != ''")
+  } else if (filters.hasTargetCard === 'no') {
+    conditions.push("(target_task_key IS NULL OR TRIM(target_task_key) = '')")
+  }
+
+  if (conditions.length > 0) {
+    query += ' WHERE ' + conditions.join(' AND ')
+  }
+  query += ' ORDER BY created_at DESC'
+
+  const rows = db.prepare(query).all(...params)
+  return rows.map((r) => ({
+    id: r.id,
+    originTaskKey: r.origin_task_key,
+    targetTaskKey: r.target_task_key || '',
+    slackUrl: r.slack_url || '',
+    content: r.content,
+    resolution: r.resolution || '',
+    project: r.project,
+    sprint: r.sprint,
+    quarter: r.quarter,
+    year: r.year,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }))
+}
+
+export function saveImproveDoc(doc) {
+  const stmt = db.prepare(`
+    INSERT INTO improve_docs (
+      id, origin_task_key, target_task_key, slack_url, content, resolution, project, sprint, quarter, year, created_at, updated_at
+    ) VALUES (
+      @id, @origin_task_key, @target_task_key, @slack_url, @content, @resolution, @project, @sprint, @quarter, @year, @created_at, @updated_at
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      origin_task_key = @origin_task_key,
+      target_task_key = @target_task_key,
+      slack_url = @slack_url,
+      content = @content,
+      resolution = @resolution,
+      project = @project,
+      sprint = @sprint,
+      quarter = @quarter,
+      year = @year,
+      updated_at = @updated_at
+  `)
+
+  stmt.run({
+    id: doc.id,
+    origin_task_key: doc.originTaskKey || '',
+    target_task_key: doc.targetTaskKey || '',
+    slack_url: doc.slackUrl || '',
+    content: doc.content || '',
+    resolution: doc.resolution || '',
+    project: doc.project || 'GOP',
+    sprint: doc.sprint || '',
+    quarter: doc.quarter || '',
+    year: doc.year ? Number(doc.year) : null,
+    created_at: doc.createdAt || new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })
+}
+
+export function updateImproveDocTargetCard(id, targetTaskKey) {
+  return db.prepare(`
+    UPDATE improve_docs
+    SET target_task_key = ?, updated_at = ?
+    WHERE id = ?
+  `).run(targetTaskKey || '', new Date().toISOString(), id)
+}
+
+export function deleteImproveDoc(id) {
+  return db.prepare('DELETE FROM improve_docs WHERE id = ?').run(id)
+}
+
+// Seed default improve docs from initial screenshot if empty
+try {
+  const countImprove = db.prepare('SELECT count(*) as c FROM improve_docs').get().c
+  if (countImprove === 0) {
+    const seedItems = [
+      {
+        id: 'imp_seed_1',
+        originTaskKey: 'GOP-3986',
+        targetTaskKey: 'GOP-4394',
+        slackUrl: '',
+        content: 'Lịch sử tạo/thu hồi yêu cầu Sửa cước hiển thị thừa tiền hủy, tiền hoàn dù không có hai field này khi tạo yêu cầu.',
+        resolution: 'Tách card riêng để xử lý.',
+        project: 'GOP',
+        sprint: 'GMS 08/09/2026 - 21/09/2026',
+        quarter: 'Q3',
+        year: 2026,
+      },
+      {
+        id: 'imp_seed_2',
+        originTaskKey: 'GOP-3986',
+        targetTaskKey: 'GOP-4395',
+        slackUrl: '',
+        content: 'Lịch sử yêu cầu giao nhận tận nơi bỏ trống loại yêu cầu (Hủy lấy/giao, Sửa thông tin lấy/giao), đồng thời thừa tiền hủy, tiền hoàn.',
+        resolution: 'Tách card riêng để xử lý.',
+        project: 'GOP',
+        sprint: 'GMS 08/09/2026 - 21/09/2026',
+        quarter: 'Q3',
+        year: 2026,
+      },
+      {
+        id: 'imp_seed_3',
+        originTaskKey: 'GOP-4018',
+        targetTaskKey: 'GOP-4363',
+        slackUrl: '',
+        content: 'Chuyển phơi thành công nhưng không chuyển Booking Sheet sang chuyến mới để kiểm tra và thao tác tiếp.',
+        resolution: 'Tạm bypass, fix sau.',
+        project: 'GOP',
+        sprint: 'GMS 08/09/2026 - 21/09/2026',
+        quarter: 'Q3',
+        year: 2026,
+      },
+      {
+        id: 'imp_seed_4',
+        originTaskKey: 'GOP-4018',
+        targetTaskKey: 'GOP-4365',
+        slackUrl: '',
+        content: 'Phơi nhúng trên BMS chưa cập nhật cấu hình hiển thị sau khi nhấn Làm mới; hiện phải clear cache.',
+        resolution: 'Improve cơ chế đồng bộ sau.',
+        project: 'GOP',
+        sprint: 'GMS 08/09/2026 - 21/09/2026',
+        quarter: 'Q3',
+        year: 2026,
+      },
+      {
+        id: 'imp_seed_5',
+        originTaskKey: 'GOP-4348',
+        targetTaskKey: '',
+        slackUrl: '',
+        content: 'Trạng thái cuộc gọi trong chi tiết đơn hàng chưa lấy màu nền như ngoài bảng hàng.',
+        resolution: 'UI enhance sau.',
+        project: 'GOP',
+        sprint: 'GMS 08/09/2026 - 21/09/2026',
+        quarter: 'Q3',
+        year: 2026,
+      },
+      {
+        id: 'imp_seed_6',
+        originTaskKey: 'GOP-4348',
+        targetTaskKey: '',
+        slackUrl: '',
+        content: 'Cần bổ sung cách hiển thị khi nội dung trạng thái cuộc gọi quá dài.',
+        resolution: 'UI enhance sau.',
+        project: 'GOP',
+        sprint: 'GMS 08/09/2026 - 21/09/2026',
+        quarter: 'Q3',
+        year: 2026,
+      },
+    ]
+    for (const item of seedItems) {
+      saveImproveDoc(item)
+    }
+  }
+} catch (e) {
+  console.error('Error seeding improve_docs:', e)
 }
 
 const insertItsTicket = db.prepare(`
@@ -565,5 +880,495 @@ try {
   console.error('Lỗi khởi tạo mẫu non-ITS feedback:', e.message)
 }
 
+// Release History helpers
+const insertReleaseHistory = db.prepare(`
+  INSERT INTO release_history (id, team_name, task_keys, mention_tag, notification_msg, scope_msg, created_at)
+  VALUES (@id, @team_name, @task_keys, @mention_tag, @notification_msg, @scope_msg, @created_at)
+  ON CONFLICT(id) DO UPDATE SET
+    team_name = excluded.team_name,
+    task_keys = excluded.task_keys,
+    mention_tag = excluded.mention_tag,
+    notification_msg = excluded.notification_msg,
+    scope_msg = excluded.scope_msg
+`)
+
+export function saveReleaseHistory(entry) {
+  const id = entry.id || 'rel_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
+  const createdAt = entry.createdAt || new Date().toISOString()
+  insertReleaseHistory.run({
+    id,
+    team_name: entry.teamName || 'Team GMS',
+    task_keys: Array.isArray(entry.taskKeys) ? entry.taskKeys.join(',') : (entry.taskKeys || ''),
+    mention_tag: entry.mentionTag || '@channel',
+    notification_msg: entry.notificationMsg || '',
+    scope_msg: entry.scopeMsg || '',
+    created_at: createdAt,
+  })
+  return { id, ...entry, createdAt }
+}
+
+export function getReleaseHistory(limit = 30) {
+  const rows = db.prepare('SELECT * FROM release_history ORDER BY created_at DESC LIMIT ?').all(limit)
+  return rows.map((r) => ({
+    id: r.id,
+    teamName: r.team_name,
+    taskKeys: r.task_keys ? r.task_keys.split(',') : [],
+    mentionTag: r.mention_tag,
+    notificationMsg: r.notification_msg,
+    scopeMsg: r.scope_msg,
+    createdAt: r.created_at,
+  }))
+}
+
+export function deleteReleaseHistory(id) {
+  return db.prepare('DELETE FROM release_history WHERE id = ?').run(id)
+}
+
+// ==========================================
+// Issues Management (Quản lý Vấn đề)
+// ==========================================
+
+const insertIssue = db.prepare(`
+  INSERT INTO issues (
+    id, created_date, title, content, images, links, solution, status, priority, project, assignee, created_at, updated_at
+  ) VALUES (
+    @id, @created_date, @title, @content, @images, @links, @solution, @status, @priority, @project, @assignee, @created_at, @updated_at
+  )
+  ON CONFLICT(id) DO UPDATE SET
+    created_date = excluded.created_date,
+    title = excluded.title,
+    content = excluded.content,
+    images = excluded.images,
+    links = excluded.links,
+    solution = excluded.solution,
+    status = excluded.status,
+    priority = excluded.priority,
+    project = excluded.project,
+    assignee = excluded.assignee,
+    updated_at = excluded.updated_at
+`)
+
+export function saveIssue(item) {
+  const now = new Date().toISOString()
+  const id = item.id || 'iss_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)
+  const imagesJson = Array.isArray(item.images)
+    ? JSON.stringify(item.images)
+    : (typeof item.images === 'string' && item.images.trim() ? item.images : '[]')
+  const linksJson = Array.isArray(item.links)
+    ? JSON.stringify(item.links)
+    : (typeof item.links === 'string' && item.links.trim() ? item.links : '[]')
+
+  insertIssue.run({
+    id,
+    created_date: item.createdDate || item.created_date || now.split('T')[0],
+    title: (item.title || '').trim(),
+    content: (item.content || '').trim(),
+    images: imagesJson,
+    links: linksJson,
+    solution: (item.solution || '').trim(),
+    status: item.status || 'open',
+    priority: item.priority || 'medium',
+    project: item.project || 'GOP',
+    assignee: item.assignee || '',
+    created_at: item.createdAt || item.created_at || now,
+    updated_at: now,
+  })
+
+  return {
+    id,
+    createdDate: item.createdDate || item.created_date || now.split('T')[0],
+    title: (item.title || '').trim(),
+    content: (item.content || '').trim(),
+    images: typeof imagesJson === 'string' ? JSON.parse(imagesJson) : imagesJson,
+    links: typeof linksJson === 'string' ? JSON.parse(linksJson) : linksJson,
+    solution: (item.solution || '').trim(),
+    status: item.status || 'open',
+    priority: item.priority || 'medium',
+    project: item.project || 'GOP',
+    assignee: item.assignee || '',
+    createdAt: item.createdAt || item.created_at || now,
+    updatedAt: now,
+  }
+}
+
+export function getIssues(filters = {}) {
+  let query = 'SELECT * FROM issues'
+  const conditions = []
+  const params = []
+
+  if (filters.fromDate) {
+    conditions.push('created_date >= ?')
+    params.push(filters.fromDate)
+  }
+  if (filters.toDate) {
+    conditions.push('created_date <= ?')
+    params.push(filters.toDate)
+  }
+  if (filters.status && filters.status !== 'all') {
+    conditions.push('status = ?')
+    params.push(filters.status)
+  }
+  if (filters.priority && filters.priority !== 'all') {
+    conditions.push('priority = ?')
+    params.push(filters.priority)
+  }
+  if (filters.project && filters.project !== 'all') {
+    conditions.push('project = ?')
+    params.push(filters.project)
+  }
+  if (filters.search && filters.search.trim()) {
+    const s = `%${filters.search.trim()}%`
+    conditions.push('(title LIKE ? OR content LIKE ? OR solution LIKE ?)')
+    params.push(s, s, s)
+  }
+
+  if (conditions.length > 0) {
+    query += ' WHERE ' + conditions.join(' AND ')
+  }
+  query += ' ORDER BY created_date DESC, created_at DESC'
+
+  const rows = db.prepare(query).all(...params)
+  return rows.map((r) => {
+    let parsedImages = []
+    try {
+      parsedImages = r.images ? JSON.parse(r.images) : []
+    } catch {
+      parsedImages = []
+    }
+    let parsedLinks = []
+    try {
+      parsedLinks = r.links ? JSON.parse(r.links) : []
+    } catch {
+      parsedLinks = []
+    }
+    return {
+      id: r.id,
+      createdDate: r.created_date,
+      title: r.title || '',
+      content: r.content || '',
+      images: Array.isArray(parsedImages) ? parsedImages : [],
+      links: Array.isArray(parsedLinks) ? parsedLinks : [],
+      solution: r.solution || '',
+      status: r.status || 'open',
+      priority: r.priority || 'medium',
+      project: r.project || 'GOP',
+      assignee: r.assignee || '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }
+  })
+}
+
+export function deleteIssue(id) {
+  return db.prepare('DELETE FROM issues WHERE id = ?').run(id)
+}
+
+export function getIssueStats(filters = {}) {
+  const issues = getIssues(filters)
+  const total = issues.length
+  const openCount = issues.filter((i) => i.status === 'open' || i.status === 'in_progress').length
+  const resolvedCount = issues.filter((i) => i.status === 'resolved' || i.status === 'closed').length
+  const criticalCount = issues.filter((i) => i.priority === 'critical' || i.priority === 'high').length
+  const resolvedRate = total > 0 ? Math.round((resolvedCount / total) * 100) : 0
+
+  return {
+    total,
+    openCount,
+    resolvedCount,
+    criticalCount,
+    resolvedRate,
+  }
+}
+
+// Seed sample issues if empty
+try {
+  const count = db.prepare('SELECT count(*) as c FROM issues').get()?.c || 0
+  if (count === 0) {
+    saveIssue({
+      id: 'iss_sample_1',
+      createdDate: '2026-03-15',
+      title: 'Môi trường Staging bị lỗi 502 khi gọi API tính giá vé nâng cấp',
+      content: 'Trong đợt release tính năng mới, môi trường Staging gateway trả về 502 Bad Gateway liên tục khi user thực hiện chọn ghế VIP và tính phụ phí. Nghi ngờ xung đột service định giá.',
+      links: [
+        { title: 'Slack trao đổi với Backend Team', url: 'https://vexere.slack.com/archives/C018WQWPR9Q/p1784016615812979' },
+        { title: 'Jira Task phát sinh', url: 'https://jira.vexere.net/browse/GOP-1425' },
+        { title: 'Log Datadog ghi nhận lỗi', url: 'https://app.datadoghq.com/logs' }
+      ],
+      solution: 'Backend đã rollback commit cấu hình rate limit ở API Gateway. QC đã test lại 15 kịch bản đặt vé trên Staging và xác nhận hoạt động bình thường, không còn lỗi 502.',
+      status: 'resolved',
+      priority: 'high',
+      project: 'GOP',
+      assignee: 'QC',
+    })
+    saveIssue({
+      id: 'iss_sample_2',
+      createdDate: '2026-03-20',
+      title: 'Thiếu tài liệu đặc tả (BRD) cho kịch bản hoàn tiền tự động qua ZaloPay',
+      content: 'Khi thực hiện test case hoàn tiền vé qua ZaloPay, phát hiện kịch bản khách hủy vé sát giờ khởi hành (dưới 2 tiếng) chưa có quy chuẩn hoàn bao nhiêu % và phí giao dịch xử lý ra sao.',
+      links: [
+        { title: 'Thread thảo luận với Product Owner', url: 'https://vexere.slack.com/archives/C02XYZ123/p178401999999' },
+        { title: 'Tài liệu Confluence cần bổ sung', url: 'https://wiki.vexere.net/pages/viewpage.action?pageId=987654' }
+      ],
+      solution: 'PO đã họp thống nhất với Finance và cập nhật mục 3.4 trong tài liệu Confluence. Đã tạo ticket follow-up để Dev điều chỉnh logic khấu trừ.',
+      status: 'open',
+      priority: 'medium',
+      project: 'GOP',
+      assignee: 'QC',
+    })
+  }
+} catch (e) {
+  console.error('Lỗi khởi tạo mẫu Issues:', e.message)
+}
+
+export function saveGmsCycleSnapshot(snapshot) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO gms_cycle_snapshots (
+      cycle_key, suite_id, category, pass_count, fail_count, blocked_count, not_executed_count, total_cases,
+      pipeline_id, git_sha, latest_run_at, latest_run_tc_count, status_note, cases_json, saved_at
+    ) VALUES (
+      @cycle_key, @suite_id, @category, @pass_count, @fail_count, @blocked_count, @not_executed_count, @total_cases,
+      @pipeline_id, @git_sha, @latest_run_at, @latest_run_tc_count, @status_note, @cases_json, @saved_at
+    )
+    ON CONFLICT(cycle_key) DO UPDATE SET
+      suite_id = @suite_id,
+      category = @category,
+      pass_count = @pass_count,
+      fail_count = @fail_count,
+      blocked_count = @blocked_count,
+      not_executed_count = @not_executed_count,
+      total_cases = @total_cases,
+      pipeline_id = @pipeline_id,
+      git_sha = @git_sha,
+      latest_run_at = @latest_run_at,
+      latest_run_tc_count = @latest_run_tc_count,
+      status_note = @status_note,
+      cases_json = @cases_json,
+      saved_at = @saved_at
+  `).run({
+    cycle_key: snapshot.cycleKey,
+    suite_id: snapshot.suiteId || '',
+    category: snapshot.category || 'regression',
+    pass_count: Number(snapshot.passCount) || 0,
+    fail_count: Number(snapshot.failCount) || 0,
+    blocked_count: Number(snapshot.blockedCount) || 0,
+    not_executed_count: Number(snapshot.notExecutedCount) || 0,
+    total_cases: Number(snapshot.totalCases) || 0,
+    pipeline_id: snapshot.pipelineId ? Number(snapshot.pipelineId) : null,
+    git_sha: snapshot.gitSha || '',
+    latest_run_at: snapshot.latestRunAt || null,
+    latest_run_tc_count: Number(snapshot.latestRunTcCount) || 0,
+    status_note: snapshot.statusNote || '',
+    cases_json: typeof snapshot.cases === 'string' ? snapshot.cases : JSON.stringify(snapshot.cases || []),
+    saved_at: snapshot.savedAt || now,
+  })
+}
+
+export function getGmsCycleSnapshots() {
+  const rows = db.prepare('SELECT * FROM gms_cycle_snapshots ORDER BY cycle_key ASC').all()
+  const map = {}
+  for (const r of rows) {
+    let cases = []
+    try {
+      cases = r.cases_json ? JSON.parse(r.cases_json) : []
+    } catch {
+      cases = []
+    }
+    map[r.cycle_key] = {
+      cycleKey: r.cycle_key,
+      suiteId: r.suite_id,
+      category: r.category || 'regression',
+      passCount: r.pass_count,
+      failCount: r.fail_count,
+      blockedCount: r.blocked_count || 0,
+      notExecutedCount: r.not_executed_count,
+      totalCases: r.total_cases,
+      pipelineId: r.pipeline_id,
+      gitSha: r.git_sha,
+      latestRunAt: r.latest_run_at,
+      latestRunTcCount: r.latest_run_tc_count,
+      statusNote: r.status_note,
+      cases,
+      savedAt: r.saved_at,
+    }
+  }
+  return map
+}
+
+export function saveGmsQueueItem(item) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO gms_run_queue (
+      run_id, cycle_key, suite_id, suite_name, case_key, tc_count,
+      pipeline_id, job_id, git_sha, status, warning_msg, synced, created_at, updated_at
+    ) VALUES (
+      @run_id, @cycle_key, @suite_id, @suite_name, @case_key, @tc_count,
+      @pipeline_id, @job_id, @git_sha, @status, @warning_msg, @synced, @created_at, @updated_at
+    )
+    ON CONFLICT(run_id) DO UPDATE SET
+      pipeline_id = @pipeline_id,
+      job_id = @job_id,
+      git_sha = @git_sha,
+      status = @status,
+      warning_msg = @warning_msg,
+      synced = @synced,
+      updated_at = @updated_at
+  `).run({
+    run_id: item.runId,
+    cycle_key: item.cycleKey,
+    suite_id: item.suiteId,
+    suite_name: item.suiteName || '',
+    case_key: item.caseKey || 'ALL',
+    tc_count: Number(item.tcCount) || 1,
+    pipeline_id: item.pipelineId ? Number(item.pipelineId) : null,
+    job_id: item.jobId ? Number(item.jobId) : null,
+    git_sha: item.gitSha || '',
+    status: item.status || 'queued',
+    warning_msg: item.warningMsg || '',
+    synced: item.synced ? 1 : 0,
+    created_at: item.createdAt || now,
+    updated_at: now,
+  })
+}
+
+export function getGmsQueueItems() {
+  const rows = db.prepare('SELECT * FROM gms_run_queue ORDER BY created_at ASC').all()
+  return rows.map((r) => ({
+    runId: r.run_id,
+    cycleKey: r.cycle_key,
+    suiteId: r.suite_id,
+    suiteName: r.suite_name,
+    caseKey: r.case_key,
+    tcCount: r.tc_count,
+    pipelineId: r.pipeline_id,
+    jobId: r.job_id,
+    gitSha: r.git_sha,
+    status: r.status,
+    warningMsg: r.warning_msg,
+    synced: Boolean(r.synced),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }))
+}
+
+export function deleteGmsQueueItem(runId) {
+  return db.prepare('DELETE FROM gms_run_queue WHERE run_id = ?').run(runId)
+}
+
+export function recordGmsRunHistory(entry) {
+  const now = new Date().toISOString()
+  const info = db
+    .prepare(
+      `
+      INSERT INTO gms_run_history (
+        id, category, cycle_key, suite_name, module_label, task_key,
+        trigger_source, run_id, pipeline_id, git_sha,
+        pass_count, fail_count, blocked_count, not_executed_count, total_cases, pass_rate,
+        duration_ms, failed_cases_json, note, run_at, recorded_at, dedup_key
+      ) VALUES (
+        @id, @category, @cycle_key, @suite_name, @module_label, @task_key,
+        @trigger_source, @run_id, @pipeline_id, @git_sha,
+        @pass_count, @fail_count, @blocked_count, @not_executed_count, @total_cases, @pass_rate,
+        @duration_ms, @failed_cases_json, @note, @run_at, @recorded_at, @dedup_key
+      )
+      ON CONFLICT(dedup_key) DO NOTHING
+    `
+    )
+    .run({
+      id: entry.id,
+      category: entry.category === 'task' ? 'task' : 'regression',
+      cycle_key: entry.cycleKey,
+      suite_name: entry.suiteName || '',
+      module_label: entry.moduleLabel || '',
+      task_key: entry.taskKey || '',
+      trigger_source: entry.triggerSource || 'sync_detected',
+      run_id: entry.runId || '',
+      pipeline_id: entry.pipelineId ? Number(entry.pipelineId) : null,
+      git_sha: entry.gitSha || '',
+      pass_count: Number(entry.passCount) || 0,
+      fail_count: Number(entry.failCount) || 0,
+      blocked_count: Number(entry.blockedCount) || 0,
+      not_executed_count: Number(entry.notExecutedCount) || 0,
+      total_cases: Number(entry.totalCases) || 0,
+      pass_rate: Number(entry.passRate) || 0,
+      duration_ms: Number(entry.durationMs) || 0,
+      failed_cases_json:
+        typeof entry.failedCases === 'string'
+          ? entry.failedCases
+          : JSON.stringify(entry.failedCases || []),
+      note: entry.note || '',
+      run_at: entry.runAt || now,
+      recorded_at: entry.recordedAt || now,
+      dedup_key: entry.dedupKey || null,
+    })
+  return { inserted: info.changes > 0, id: entry.id }
+}
+
+export function getGmsRunHistory({ category = 'regression', cycleKey = '', days = 30, limit = 500 } = {}) {
+  const conditions = ['category = ?']
+  const params = [category === 'task' ? 'task' : 'regression']
+
+  if (cycleKey && cycleKey !== 'all') {
+    conditions.push('cycle_key = ?')
+    params.push(cycleKey)
+  }
+
+  const daysNum = Number(days)
+  if (daysNum > 0) {
+    const cutoff = new Date(Date.now() - daysNum * 24 * 60 * 60 * 1000).toISOString()
+    conditions.push('COALESCE(run_at, recorded_at) >= ?')
+    params.push(cutoff)
+  }
+
+  const sql = `
+    SELECT * FROM gms_run_history
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY COALESCE(run_at, recorded_at) DESC, recorded_at DESC
+    LIMIT ?
+  `
+  params.push(Math.max(1, Math.min(2000, Number(limit) || 500)))
+
+  return db
+    .prepare(sql)
+    .all(...params)
+    .map((r) => {
+      let failedCases = []
+      try {
+        failedCases = r.failed_cases_json ? JSON.parse(r.failed_cases_json) : []
+      } catch {
+        failedCases = []
+      }
+      return {
+        id: r.id,
+        category: r.category,
+        cycleKey: r.cycle_key,
+        suiteName: r.suite_name,
+        moduleLabel: r.module_label,
+        taskKey: r.task_key,
+        triggerSource: r.trigger_source,
+        runId: r.run_id,
+        pipelineId: r.pipeline_id,
+        gitSha: r.git_sha,
+        passCount: r.pass_count,
+        failCount: r.fail_count,
+        blockedCount: r.blocked_count || 0,
+        notExecutedCount: r.not_executed_count,
+        totalCases: r.total_cases,
+        passRate: r.pass_rate,
+        durationMs: r.duration_ms || 0,
+        failedCases,
+        note: r.note || '',
+        runAt: r.run_at || r.recorded_at,
+        recordedAt: r.recorded_at,
+      }
+    })
+}
+
+export function deleteGmsRunHistory(id) {
+  return db.prepare('DELETE FROM gms_run_history WHERE id = ?').run(id)
+}
+
 export default db
+
+
 

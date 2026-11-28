@@ -1,26 +1,37 @@
 import { useEffect, useState, useCallback } from 'react'
-import { LayoutDashboard, Table2, Bug, Layers3, Award, FileText, Headphones } from 'lucide-react'
+import { LayoutDashboard, Table2, Bug, Layers3, Award, FileText, Headphones, Clock, Rocket, AlertCircle, PlayCircle } from 'lucide-react'
 import Header from './components/Header.jsx'
 import Filters, { EMPTY_FILTERS } from './components/Filters.jsx'
 import { Skeleton } from './components/ui.jsx'
 import Overview from './tabs/Overview.jsx'
 import BscStats from './tabs/BscStats.jsx'
+import TimeManagement from './tabs/TimeManagement.jsx'
 import ClearDoc from './tabs/ClearDoc.jsx'
 import ItsManagement from './tabs/ItsManagement.jsx'
+import IssuesManagement from './tabs/IssuesManagement.jsx'
 import Tasks from './tabs/Tasks.jsx'
 import Bugs from './tabs/Bugs.jsx'
 import BugBacklog from './tabs/BugBacklog.jsx'
+import Release from './tabs/Release.jsx'
+import GmsAutomation from './tabs/GmsAutomation.jsx'
 import { api, query } from './lib/api.js'
 import { useDarkMode } from './lib/useDarkMode.js'
+import { refreshTempoData } from './components/TempoReminder.jsx'
+import ScrollToTop from './components/ScrollToTop.jsx'
+import TabBar from './components/TabBar.jsx'
 
 const TABS = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
-  { id: 'bsc', label: 'Thống kê BSC', icon: Award },
-  { id: 'clear-doc', label: 'Clear doc', icon: FileText },
-  { id: 'its', label: 'Quản lý ITS', icon: Headphones },
-  { id: 'tasks', label: 'Danh sách Task', icon: Table2 },
-  { id: 'bugs', label: 'Danh sách Bug', icon: Bug },
-  { id: 'bug-backlog', label: 'Bug backlog', icon: Layers3 },
+  { id: 'tasks', label: 'Tasks', fullLabel: 'Danh sách Task', icon: Table2 },
+  { id: 'bugs', label: 'Bugs', fullLabel: 'Danh sách Bug', icon: Bug },
+  { id: 'bsc', label: 'BSC', fullLabel: 'Thống kê BSC', icon: Award },
+  { id: 'time', label: 'Time', fullLabel: 'Quản lý Time & Log work', icon: Clock },
+  { id: 'clear-doc', label: 'Clear Doc', fullLabel: 'Clear & Improve doc', icon: FileText },
+  { id: 'release', label: 'Release', icon: Rocket },
+  { id: 'gms-automation', label: 'Automation GMS', fullLabel: 'Automation GMS (Playwright CI/CD)', icon: PlayCircle },
+  { id: 'its', label: 'ITS', fullLabel: 'Quản lý ITS & Feedback', icon: Headphones },
+  { id: 'issues', label: 'Vấn đề', fullLabel: 'Quản lý Vấn đề', icon: AlertCircle },
+  { id: 'bug-backlog', label: 'Bug Backlog', fullLabel: 'Danh sách Bug backlog', icon: Layers3 },
 ]
 
 function LoadingSkeleton() {
@@ -40,8 +51,21 @@ function LoadingSkeleton() {
 
 export default function App() {
   const { isDark, toggle, theme } = useDarkMode()
-  const [tab, setTab] = useState('overview')
-  const [filters, setFilters] = useState(EMPTY_FILTERS)
+  const [tab, setTab] = useState(() => {
+    try {
+      return sessionStorage.getItem('qc_dashboard_tab') || 'overview'
+    } catch {
+      return 'overview'
+    }
+  })
+  const [filters, setFilters] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('qc_dashboard_filters')
+      return raw ? { ...EMPTY_FILTERS, ...JSON.parse(raw) } : EMPTY_FILTERS
+    } catch {
+      return EMPTY_FILTERS
+    }
+  })
   const [options, setOptions] = useState({ projects: [], sprints: [], years: [], quarters: [], statuses: [], types: [], labels: [] })
   const [kpi, setKpi] = useState(null)
   const [tasks, setTasks] = useState([])
@@ -52,6 +76,18 @@ export default function App() {
   const [regressionAnalysis, setRegressionAnalysis] = useState(null)
   const [syncStatus, setSyncStatus] = useState('idle') // idle | loading | success | error
   const [highlightKey, setHighlightKey] = useState(null)
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('qc_dashboard_tab', tab)
+    } catch {}
+  }, [tab])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('qc_dashboard_filters', JSON.stringify(filters))
+    } catch {}
+  }, [filters])
 
   const loadFilterOptions = useCallback(async (project = '') => {
     const filterQ = project ? `?project=${encodeURIComponent(project)}` : ''
@@ -102,7 +138,7 @@ export default function App() {
         setSyncStatus('error')
         alert('Lỗi đồng bộ Jira:\n' + r.error)
       } else {
-        await load()
+        await Promise.all([load(), refreshTempoData(true)])
         setSyncStatus('success')
         setTimeout(() => setSyncStatus('idle'), 2500)
       }
@@ -124,26 +160,10 @@ export default function App() {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* Tabs (§1) */}
-        <div className="flex gap-1 p-1 bg-gray-100 dark:bg-neutral-900 rounded-xl w-fit">
-          {TABS.map((t) => {
-            const Icon = t.icon
-            const active = tab === t.id
-            return (
-              <button
-                key={t.id} onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${active
-                    ? 'bg-white dark:bg-neutral-800 text-blue-600 dark:text-blue-400 shadow-sm'
-                    : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
-                  }`}
-              >
-                <Icon size={16} /> {t.label}
-              </button>
-            )
-          })}
-        </div>
+        <TabBar tabs={TABS} activeTab={tab} onSelectTab={setTab} />
 
         {/* Global filters (§3) */}
-        {tab !== 'bug-backlog' && tab !== 'bsc' && tab !== 'clear-doc' && tab !== 'its' && (
+        {tab !== 'bug-backlog' && tab !== 'bsc' && tab !== 'clear-doc' && tab !== 'release' && tab !== 'gms-automation' && tab !== 'its' && tab !== 'time' && tab !== 'issues' && (
           <Filters
             options={options}
             applied={filters}
@@ -154,24 +174,39 @@ export default function App() {
         )}
 
         {/* Tab content */}
-        {!kpi ? (
+        {tab === 'gms-automation' ? (
+          <div key={theme}><GmsAutomation /></div>
+        ) : !kpi ? (
           <LoadingSkeleton />
         ) : tab === 'overview' ? (
           <div key={theme}><Overview kpi={kpi} tasks={tasks} onNavigateToTask={handleNavigateToTask} sprintAnalysis={sprintAnalysis} /></div>
         ) : tab === 'bsc' ? (
-          <div key={theme}><BscStats mode={mode} onNavigateToTask={handleNavigateToTask} /></div>
+          <div key={theme}><BscStats mode={mode} onNavigateToTask={handleNavigateToTask} onNavigateTab={setTab} /></div>
+        ) : tab === 'time' ? (
+          <div key={theme}><TimeManagement mode={mode} onNavigateToTask={handleNavigateToTask} /></div>
+        ) : tab === 'release' ? (
+          <div key={theme}><Release tasks={tasks} sprintAnalysis={sprintAnalysis} options={options} /></div>
         ) : tab === 'clear-doc' ? (
           <div key={theme}><ClearDoc tasks={tasks} mode={mode} onNavigateToTask={handleNavigateToTask} /></div>
         ) : tab === 'its' ? (
           <div key={theme}><ItsManagement /></div>
+        ) : tab === 'issues' ? (
+          <div key={theme}><IssuesManagement mode={mode} currentUser={qcName} /></div>
         ) : tab === 'tasks' ? (
-          <Tasks tasks={tasks} highlightKey={highlightKey} />
+          <Tasks
+            tasks={tasks}
+            highlightKey={highlightKey}
+            sprintAnalysis={sprintAnalysis}
+            filters={filters}
+            onFilterChange={setFilters}
+          />
         ) : tab === 'bugs' ? (
           <Bugs tasks={tasks} highlightKey={highlightKey} onNavigateToTask={handleNavigateToTask} currentUser={qcName} />
         ) : (
           <BugBacklog bugs={bugBacklog} highlightKey={highlightKey} />
         )}
       </main>
+      <ScrollToTop />
     </div>
   )
 }

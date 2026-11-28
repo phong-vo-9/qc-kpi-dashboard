@@ -1,0 +1,184 @@
+import {
+  CheckCircle2,
+  XCircle,
+  Lock,
+  Clock,
+  ShieldCheck,
+  FolderKanban,
+} from 'lucide-react'
+import { formatGmsDateTime } from './gms-utils.js'
+
+export default function GmsRegressionSummaryCards({
+  summary = {},
+  statusFilter = 'all',
+  onSelectStatusFilter,
+}) {
+  const totalCycles = summary.totalCycles || 0
+  const totalCases = summary.totalCases || 0
+  const totalPass = summary.totalPass || 0
+  const totalFail = summary.totalFail || 0
+  const totalNotExecuted = summary.totalNotExecuted || 0
+  const totalBlockedSuites = summary.totalBlockedSuites || 0
+  const passRate = summary.passRate || 0
+  const moduleCount = Array.isArray(summary.modules) ? summary.modules.length : 5
+
+  const handleToggleFilter = (target) => {
+    if (!onSelectStatusFilter) return
+    onSelectStatusFilter(statusFilter === target ? 'all' : target)
+  }
+
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      {/* Card 1: Total Suites & Modules */}
+      <button
+        type="button"
+        onClick={() => onSelectStatusFilter?.('all')}
+        className={`text-left rounded-2xl border p-4 transition-all cursor-pointer bg-white dark:bg-neutral-900 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-700 ${
+          statusFilter === 'all'
+            ? 'border-emerald-300 dark:border-emerald-800 ring-1 ring-emerald-500/20'
+            : 'border-gray-200/90 dark:border-neutral-800'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+            Tổng Regression Suites
+          </span>
+          <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <ShieldCheck size={15} />
+          </span>
+        </div>
+        <div className="flex items-baseline gap-2 tabular-nums">
+          <span className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+            {totalCycles}
+          </span>
+          <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+            suite · {totalCases} TC
+          </span>
+        </div>
+        <div className="mt-2 flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+          <FolderKanban size={12} className="text-gray-400" />
+          <span>Chia theo {moduleCount} module GMS cốt lõi</span>
+        </div>
+      </button>
+
+      {/* Card 2: Pass Rate */}
+      <button
+        type="button"
+        onClick={() => handleToggleFilter('pass')}
+        className={`text-left rounded-2xl border p-4 transition-all cursor-pointer bg-white dark:bg-neutral-900 shadow-xs hover:border-emerald-300 dark:hover:border-emerald-700 ${
+          statusFilter === 'pass'
+            ? 'border-emerald-400 dark:border-emerald-700 ring-1 ring-emerald-500/25'
+            : 'border-gray-200/90 dark:border-neutral-800'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+            Tỷ lệ Pass
+          </span>
+          <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <CheckCircle2 size={15} />
+          </span>
+        </div>
+        <div className="flex items-baseline gap-2 tabular-nums">
+          <span className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+            {passRate}%
+          </span>
+          <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+            {totalPass}/{totalCases} TC Pass
+          </span>
+        </div>
+        <div className="mt-2.5 h-1.5 w-full rounded-full bg-gray-100 dark:bg-neutral-800 overflow-hidden">
+          <div
+            className="h-full bg-emerald-500 rounded-full transition-all duration-500"
+            style={{ width: `${passRate}%` }}
+          />
+        </div>
+      </button>
+
+      {/* Card 3: Fail & Blocked Suites */}
+      <button
+        type="button"
+        onClick={() => handleToggleFilter(totalFail > 0 ? 'fail' : 'blocked')}
+        className={`text-left rounded-2xl border p-4 transition-all cursor-pointer bg-white dark:bg-neutral-900 shadow-xs hover:border-red-300 dark:hover:border-red-800 ${
+          statusFilter === 'fail' || statusFilter === 'blocked'
+            ? 'border-red-400 dark:border-red-700 ring-1 ring-red-500/25'
+            : totalFail > 0
+            ? 'border-red-200/80 dark:border-red-900/50'
+            : 'border-gray-200/90 dark:border-neutral-800'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+            Fail &amp; Tạm khóa
+          </span>
+          <span
+            className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+              totalFail > 0
+                ? 'bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400'
+                : 'bg-gray-100 dark:bg-neutral-800 text-gray-400'
+            }`}
+          >
+            {totalFail > 0 ? <XCircle size={15} /> : <Lock size={15} />}
+          </span>
+        </div>
+        <div className="flex items-center gap-3 tabular-nums">
+          <div className="flex items-baseline gap-1">
+            <span
+              className={`text-2xl font-bold ${
+                totalFail > 0
+                  ? 'text-red-600 dark:text-red-400'
+                  : 'text-gray-900 dark:text-gray-100'
+              }`}
+            >
+              {totalFail}
+            </span>
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">TC Fail</span>
+          </div>
+          <span className="text-gray-300 dark:text-neutral-700">|</span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-2xl font-bold text-amber-600 dark:text-amber-400">
+              {totalBlockedSuites}
+            </span>
+            <span className="text-xs font-medium text-gray-500 dark:text-gray-400">tạm khóa</span>
+          </div>
+        </div>
+        <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
+          {totalFail > 0 ? 'Bấm để lọc nhanh suite đang có lỗi' : 'Không có TC Fail trên PROD'}
+        </div>
+      </button>
+
+      {/* Card 4: Not Executed & Last Sync */}
+      <button
+        type="button"
+        onClick={() => handleToggleFilter('pending')}
+        className={`text-left rounded-2xl border p-4 transition-all cursor-pointer bg-white dark:bg-neutral-900 shadow-xs hover:border-gray-300 dark:hover:border-neutral-700 ${
+          statusFilter === 'pending'
+            ? 'border-gray-400 dark:border-neutral-600 ring-1 ring-gray-400/25'
+            : 'border-gray-200/90 dark:border-neutral-800'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+            Chưa chạy &amp; Đồng bộ
+          </span>
+          <span className="w-7 h-7 rounded-lg bg-gray-100 dark:bg-neutral-800 text-gray-500 dark:text-gray-400 flex items-center justify-center">
+            <Clock size={15} />
+          </span>
+        </div>
+        <div className="flex items-baseline gap-2 tabular-nums">
+          <span className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+            {totalNotExecuted}
+          </span>
+          <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+            TC chưa chạy
+          </span>
+        </div>
+        <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400 truncate tabular-nums">
+          {summary.lastSync
+            ? `Đồng bộ cuối · ${formatGmsDateTime(summary.lastSync)}`
+            : 'Chưa đồng bộ lần nào'}
+        </div>
+      </button>
+    </div>
+  )
+}

@@ -2,13 +2,13 @@
 // Read-only. Supports basic auth (user + pass) or a Personal Access Token.
 
 const STATUSES = ['Todo', 'In Progress', 'Ready to Test', 'Testing', 'Done', 'Released']
-const BUG_BACKLOG_EXCLUDED_STATUSES = ['Not Reproducible', "Won't Do"]
+const BUG_BACKLOG_EXCLUDED_STATUSES = ['Not Reproducible', "Won't Do", 'Released']
 
 const FIELDS = [
   'summary', 'status', 'priority', 'assignee', 'labels', 'components', 'project',
   'created', 'updated', 'duedate', 'subtasks', 'customfield_10503', 'customfield_13212',
   'customfield_10109', 'customfield_10107', 'issuetype', 'reporter', 'issuelinks', 'customfield_11204',
-  'customfield_10500', 'customfield_10403', 'worklog',
+  'customfield_10500', 'customfield_10403', 'worklog', 'customfield_10103', 'customfield_11215',
 ]
 
 const ENVIRONMENT_ORDER = ['Dev', 'UAT', 'Canary', 'Staging', 'Production']
@@ -37,7 +37,7 @@ function buildJql(project) {
 
 function buildBugBacklogJql(project, sprintName = 'Bug Backlog') {
   const excluded = BUG_BACKLOG_EXCLUDED_STATUSES.map((s) => `"${s}"`).join(', ')
-  return `project = "${project}" AND issuetype = Bug AND sprint = "${sprintName}" AND status not in (${excluded}) ORDER BY updated DESC`
+  return `project = "${project}" AND issuetype = Bug AND (sprint = "${sprintName}" OR sprint is EMPTY) AND status not in (${excluded}) ORDER BY updated DESC`
 }
 
 export function parseSprint(sprintFieldVal) {
@@ -171,7 +171,81 @@ async function fetchTempoAllocationsMap(e, headers) {
   }
 }
 
-function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '') {
+export async function fetchTempoAllocations(startDate, endDate, workerOverride) {
+  const e = env()
+  const worker = (workerOverride || process.env.JIRA_USER_KEY || 'JIRAUSER14615').toLowerCase()
+  const q = (e.qcName || e.user || '').toLowerCase()
+  const headers = {
+    Authorization: authHeader(e),
+    Accept: 'application/json',
+  }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 35000)
+  try {
+    const res = await fetch(
+      `${e.url}/rest/tempo-planning/1/allocation?startDate=${startDate}&endDate=${endDate}`,
+      { headers, signal: controller.signal }
+    )
+    clearTimeout(timeout)
+    if (!res.ok) return []
+    const list = await res.json()
+    if (!Array.isArray(list)) return []
+
+    return list.filter((item) => {
+      const aUserKey = (item.assignee?.userKey || '').toLowerCase()
+      const aKey = (item.assignee?.key || '').toLowerCase()
+      return (
+        aUserKey === worker ||
+        aKey === worker ||
+        aKey.includes('phuthanh') ||
+        aUserKey.includes('phuthanh') ||
+        (q && (aKey.includes(q) || aUserKey.includes(q)))
+      )
+    })
+  } catch (err) {
+    clearTimeout(timeout)
+    console.error('Không thể lấy danh sách Tempo allocations:', err.message)
+    return []
+  }
+}
+
+export async function fetchTempoWorklogs(from, to, workerOverride) {
+  const e = env()
+  const worker = workerOverride || process.env.JIRA_USER_KEY || 'JIRAUSER14615'
+  const headers = {
+    Authorization: authHeader(e),
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 20000)
+  try {
+    const res = await fetch(`${e.url}/rest/tempo-timesheets/4/worklogs/search`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        worker: [worker],
+        from,
+        to,
+      }),
+      signal: controller.signal,
+    })
+    clearTimeout(timeout)
+    if (!res.ok) {
+      const text = await res.text()
+      console.error(`Lỗi lấy Tempo worklogs ${res.status}:`, text.slice(0, 200))
+      return []
+    }
+    const data = await res.json()
+    return Array.isArray(data) ? data : []
+  } catch (err) {
+    clearTimeout(timeout)
+    console.error('Không thể lấy danh sách Tempo worklogs:', err.message)
+    return []
+  }
+}
+
+function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '', epicMap = {}) {
   const f = issue.fields || {}
   const qc = f.customfield_10503
   const links = f.issuelinks || []
@@ -179,6 +253,9 @@ function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '') 
   const worklogs = f.worklog?.worklogs || []
   const loggedSeconds = calculateQcLoggedSeconds(worklogs, qcIdentifier)
   const planSeconds = qcAllocMap[issue.key] ?? (issue.id ? qcAllocMap[issue.id] : 0) ?? 0
+  const epic = parseTextField(f.customfield_10103)
+  const epicName = (epic && epicMap[epic]) ? epicMap[epic] : (epic || '')
+  const severity = parseTextField(f.customfield_11215)
 
   return {
     key: issue.key,
@@ -204,6 +281,9 @@ function normalize(issue, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = '') 
     linkedTask,
     planSeconds,
     loggedSeconds,
+    epic,
+    epicName,
+    severity,
   }
 }
 
@@ -246,9 +326,40 @@ async function fetchSubtasksMap(project, e, headers) {
   return subtasksMap
 }
 
+async function fetchEpicNamesMap(epicKeys, e, headers) {
+  const uniqueKeys = Array.from(new Set(epicKeys.filter(Boolean)))
+  if (!uniqueKeys.length) return {}
+  const map = {}
+  for (let i = 0; i < uniqueKeys.length; i += 50) {
+    const chunk = uniqueKeys.slice(i, i + 50)
+    const jql = `key in (${chunk.join(',')})`
+    try {
+      const res = await fetch(`${e.url}/rest/api/2/search`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jql, fields: ['key', 'summary', 'customfield_10105'], maxResults: 100 }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        for (const issue of data.issues || []) {
+          const epicNameVal = parseTextField(issue.fields?.customfield_10105)
+          const summaryVal = parseTextField(issue.fields?.summary)
+          const name = (epicNameVal && epicNameVal.length > 3 && epicNameVal.toLowerCase() !== 'gms')
+            ? epicNameVal
+            : (summaryVal || epicNameVal || issue.key)
+          map[issue.key] = name
+        }
+      }
+    } catch (err) {
+      console.error('Lỗi khi fetch epic names:', err.message)
+    }
+  }
+  return map
+}
+
 async function fetchIssuesByJql(jql, headers, subtasksMap = {}, qcAllocMap = {}, qcIdentifier = "") {
   const e = env()
-  const out = []
+  const rawIssues = []
   let startAt = 0
   const maxResults = 100
 
@@ -265,14 +376,17 @@ async function fetchIssuesByJql(jql, headers, subtasksMap = {}, qcAllocMap = {},
     const data = await res.json()
 
     for (const issue of data.issues || []) {
-      out.push(normalize(issue, subtasksMap, qcAllocMap, qcIdentifier))
+      rawIssues.push(issue)
     }
 
     startAt += maxResults
     if (startAt >= (data.total || 0)) break
   }
 
-  return out
+  const epicKeys = rawIssues.map((iss) => parseTextField(iss.fields?.customfield_10103)).filter(Boolean)
+  const epicMap = await fetchEpicNamesMap(epicKeys, e, headers)
+
+  return rawIssues.map((issue) => normalize(issue, subtasksMap, qcAllocMap, qcIdentifier, epicMap))
 }
 
 /**
@@ -351,7 +465,7 @@ export async function fetchTasks(projectOverride) {
     console.error('Không thể lấy danh sách Tempo allocations:', err.message)
   }
 
-  const out = []
+  const rawIssues = []
   let startAt = 0
   const maxResults = 100
 
@@ -398,14 +512,17 @@ export async function fetchTasks(projectOverride) {
         if (!matches) continue
       }
 
-      out.push(normalize(issue, subtasksMap, qcAllocMap, e.qcName || e.user))
+      rawIssues.push(issue)
     }
 
     startAt += maxResults
     if (startAt >= (data.total || 0)) break
   }
 
-  return out
+  const epicKeys = rawIssues.map((iss) => parseTextField(iss.fields?.customfield_10103)).filter(Boolean)
+  const epicMap = await fetchEpicNamesMap(epicKeys, e, headers)
+
+  return rawIssues.map((issue) => normalize(issue, subtasksMap, qcAllocMap, e.qcName || e.user, epicMap))
 }
 
 export async function fetchBugBacklog(projectOverride) {

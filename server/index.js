@@ -1,11 +1,33 @@
 import './env.js' // must be first: loads ../.env into process.env
 import express from 'express'
-import { fetchTasks, fetchActiveSprint, fetchBugBacklog, fetchItsTickets } from './jira.js'
-import { saveTasks, saveBugBacklog, getTasks, getBugBacklog, getMeta, getClearDocs, saveClearDoc, deleteClearDoc, getClearDocTaskStatuses, setClearDocTaskStatus, deleteClearDocTaskStatus, getItsTickets, saveItsTickets, clearItsTickets, deleteItsTicket, getNonItsFeedbacks, saveNonItsFeedback, deleteNonItsFeedback } from './db.js'
+import { fetchTasks, fetchActiveSprint, fetchBugBacklog, fetchItsTickets, fetchTempoWorklogs, fetchTempoAllocations } from './jira.js'
+import { saveTasks, saveBugBacklog, getTasks, getBugBacklog, getMeta, getClearDocs, saveClearDoc, deleteClearDoc, getClearDocTaskStatuses, setClearDocTaskStatus, deleteClearDocTaskStatus, getImproveDocs, saveImproveDoc, updateImproveDocTargetCard, deleteImproveDoc, getItsTickets, saveItsTickets, clearItsTickets, deleteItsTicket, getNonItsFeedbacks, saveNonItsFeedback, deleteNonItsFeedback, saveReleaseHistory, getReleaseHistory, deleteReleaseHistory, saveIssue, getIssues, deleteIssue, getIssueStats } from './db.js'
 import { STATUS_ORDER, computeAggregates, decorate } from './kpi.js'
+import { fetchJiraIssuesForRelease, generateReleaseWithAI, parseTaskKeys, getAiConfig, saveAiConfig } from './release.js'
+import { sortSprints, compareSprints } from './sprints.js'
+import { parseIssueWithAI } from './issues-ai.js'
+import {
+  buildGmsAutomationState,
+  syncGmsCycle,
+  syncAllGmsCycles,
+  syncAllGmsTaskCycles,
+  getExecutionAttachments,
+  streamVideoAttachment,
+  getGmsGitlabConfig,
+  saveGmsGitlabConfig,
+  testGitlabConnection,
+  enqueueGmsRun,
+  recheckGmsQueue,
+  playGmsQueueJob,
+  finishGmsErrorRun,
+  getGmsStabilityReport,
+  saveManualReportSnapshot,
+  removeGmsReportEntry,
+} from './gms-automation.js'
 
 const app = express()
-app.use(express.json())
+app.use(express.json({ limit: '50mb' }))
+app.use(express.urlencoded({ extended: true, limit: '50mb' }))
 const PORT = process.env.PORT || 3001
 
 const splitMultiValue = (value) =>
@@ -81,44 +103,67 @@ app.post('/api/refresh', async (req, res) => {
     const proj = req.query.project
     const backlogProject = process.env.JIRA_PROJECT || 'GOP'
     if (proj) {
-      const tasks = await fetchTasks(proj)
-      saveTasks(tasks, proj)
-      try {
-        const bugBacklog = await fetchBugBacklog(backlogProject)
-        saveBugBacklog(bugBacklog, backlogProject)
-        res.json({ count: tasks.length, backlogCount: bugBacklog.length, lastRefresh: getMeta('lastRefresh') })
-      } catch (bugErr) {
-        console.error(`Error fetching bug backlog for ${backlogProject}:`, bugErr.message)
-        res.json({ count: tasks.length, backlogCount: 0, backlogError: bugErr.message, lastRefresh: getMeta('lastRefresh') })
+      const [tasksRes, backlogRes] = await Promise.allSettled([
+        fetchTasks(proj),
+        fetchBugBacklog(backlogProject),
+      ])
+
+      let taskCount = 0
+      if (tasksRes.status === 'fulfilled') {
+        saveTasks(tasksRes.value, proj)
+        taskCount = tasksRes.value.length
+      } else {
+        console.error(`Error fetching tasks for ${proj}:`, tasksRes.reason?.message)
       }
+
+      let backlogCount = 0
+      let backlogError = null
+      if (backlogRes.status === 'fulfilled') {
+        saveBugBacklog(backlogRes.value, backlogProject)
+        backlogCount = backlogRes.value.length
+      } else {
+        console.error(`Error fetching bug backlog for ${backlogProject}:`, backlogRes.reason?.message)
+        backlogError = backlogRes.reason?.message
+      }
+
+      res.json({ count: taskCount, backlogCount, backlogError, lastRefresh: getMeta('lastRefresh') })
     } else {
-      const projectsToFetch = ['GOP', 'AW']
+      const [gopRes, awRes, itsRes, backlogRes] = await Promise.allSettled([
+        fetchTasks('GOP'),
+        fetchTasks('AW'),
+        fetchItsTickets(),
+        fetchBugBacklog(backlogProject),
+      ])
+
       let allTasks = []
-      for (const p of projectsToFetch) {
-        try {
-          const tasks = await fetchTasks(p)
-          allTasks = allTasks.concat(tasks)
-        } catch (e) {
-          console.error(`Error fetching project ${p}:`, e.message)
-        }
-      }
+      if (gopRes.status === 'fulfilled') allTasks = allTasks.concat(gopRes.value)
+      else console.error('Error fetching GOP tasks:', gopRes.reason?.message)
+
+      if (awRes.status === 'fulfilled') allTasks = allTasks.concat(awRes.value)
+      else console.error('Error fetching AW tasks:', awRes.reason?.message)
+
       saveTasks(allTasks)
-      try {
-        const its = await fetchItsTickets()
-        saveItsTickets(its, true)
-      } catch (e) {
-        console.error('Lỗi sync ITS:', e.message)
+
+      if (itsRes.status === 'fulfilled') {
+        saveItsTickets(itsRes.value, true)
+      } else {
+        console.error('Lỗi sync ITS:', itsRes.reason?.message)
       }
-      try {
-        const bugBacklog = await fetchBugBacklog(backlogProject)
-        saveBugBacklog(bugBacklog, backlogProject)
-        res.json({ count: allTasks.length, backlogCount: bugBacklog.length, lastRefresh: getMeta('lastRefresh') })
-      } catch (bugErr) {
-        console.error(`Error fetching bug backlog for ${backlogProject}:`, bugErr.message)
-        res.json({ count: allTasks.length, backlogCount: 0, backlogError: bugErr.message, lastRefresh: getMeta('lastRefresh') })
+
+      let backlogCount = 0
+      let backlogError = null
+      if (backlogRes.status === 'fulfilled') {
+        saveBugBacklog(backlogRes.value, backlogProject)
+        backlogCount = backlogRes.value.length
+      } else {
+        console.error(`Error fetching bug backlog for ${backlogProject}:`, backlogRes.reason?.message)
+        backlogError = backlogRes.reason?.message
       }
+
+      res.json({ count: allTasks.length, backlogCount, backlogError, lastRefresh: getMeta('lastRefresh') })
     }
   } catch (e) {
+    console.error('Refresh error:', e)
     res.status(500).json({ error: e.message })
   }
 })
@@ -132,6 +177,111 @@ app.get('/api/bug-backlog', (req, res) => {
   const selectedProjects = splitMultiValue(req.query.project)
   const rows = selectedProjects.length ? all.filter((x) => selectedProjects.includes(x.project)) : all
   res.json(rows)
+})
+
+let tempoCache = {
+  timestamp: 0,
+  data: null,
+  key: '',
+}
+
+app.get('/api/tempo-today', async (req, res) => {
+  try {
+    const now = new Date()
+    const targetDate = req.query.date || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(now)
+    const force = req.query.force === '1' || req.query.force === 'true'
+
+    const cacheKey = targetDate
+    const nowMs = Date.now()
+    if (!force && tempoCache.data && tempoCache.key === cacheKey && nowMs - tempoCache.timestamp < 30000) {
+      return res.json(tempoCache.data)
+    }
+
+    const [year, month] = targetDate.split('-')
+    const lastDayOfMonth = new Date(Number(year), Number(month), 0).getDate()
+    const from = `${year}-${month}-01`
+    const to = `${year}-${month}-${String(lastDayOfMonth).padStart(2, '0')}`
+
+    const worklogs = await fetchTempoWorklogs(from, to)
+
+    // Filter targetDate worklogs
+    const todayLogs = worklogs.filter((w) => (w.started || '').slice(0, 10) === targetDate)
+    const todaySeconds = todayLogs.reduce((sum, w) => sum + (Number(w.timeSpentSeconds) || 0), 0)
+    const todayHours = Math.round((todaySeconds / 3600) * 10) / 10
+
+    // Month total
+    const monthSeconds = worklogs.reduce((sum, w) => sum + (Number(w.timeSpentSeconds) || 0), 0)
+    const monthHours = Math.round((monthSeconds / 3600) * 10) / 10
+
+    // Day of week
+    const dateObj = new Date(`${targetDate}T12:00:00+07:00`)
+    const dayOfWeekIdx = dateObj.getDay()
+    const dayNames = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy']
+    const isWeekend = dayOfWeekIdx === 0 || dayOfWeekIdx === 6
+    const isWorkday = !isWeekend
+
+    const targetHours = isWorkday ? 8 : 0
+    const remainingHours = isWorkday ? Math.max(0, Math.round((targetHours - todayHours) * 10) / 10) : 0
+    const percent = targetHours > 0 ? Math.min(100, Math.round((todayHours / targetHours) * 100)) : (isWeekend ? 100 : 0)
+    const isCompleted = isWorkday ? todayHours >= targetHours : true
+
+    const items = todayLogs.map((w) => ({
+      key: w.issue?.key || '',
+      summary: w.issue?.summary || '',
+      timeSpent: w.timeSpent || '',
+      seconds: w.timeSpentSeconds || 0,
+      hours: Math.round(((w.timeSpentSeconds || 0) / 3600) * 10) / 10,
+      comment: (w.comment || '').trim(),
+      started: w.started,
+    }))
+
+    // Find the most recent day with logged work in this month
+    const datesWithLogs = Array.from(new Set(worklogs.map((w) => (w.started || '').slice(0, 10)))).sort().reverse()
+    const latestLoggedDate = datesWithLogs.find((d) => d !== targetDate) || null
+
+    let latestLoggedInfo = null
+    if (latestLoggedDate && latestLoggedDate !== targetDate) {
+      const logs = worklogs.filter((w) => (w.started || '').slice(0, 10) === latestLoggedDate)
+      const secs = logs.reduce((sum, w) => sum + (Number(w.timeSpentSeconds) || 0), 0)
+      const hrs = Math.round((secs / 3600) * 10) / 10
+      const dObj = new Date(`${latestLoggedDate}T12:00:00+07:00`)
+      latestLoggedInfo = {
+        date: latestLoggedDate,
+        dayOfWeek: dayNames[dObj.getDay()],
+        loggedHours: hrs,
+        itemsCount: logs.length,
+      }
+    }
+
+    const payload = {
+      date: targetDate,
+      dayOfWeek: dayNames[dayOfWeekIdx],
+      dayOfWeekIdx,
+      isWorkday,
+      isWeekend,
+      targetHours,
+      todayLoggedSeconds: todaySeconds,
+      todayLoggedHours: todayHours,
+      remainingHours,
+      percent,
+      isCompleted,
+      monthLoggedHours: monthHours,
+      items,
+      latestLoggedInfo,
+      cachedAt: new Date().toISOString(),
+    }
+
+    tempoCache = {
+      timestamp: nowMs,
+      data: payload,
+      key: cacheKey,
+    }
+
+    res.json(payload)
+  } catch (err) {
+    console.error('Lỗi API /api/tempo-today:', err.message)
+    res.status(500).json({ error: err.message })
+  }
 })
 
 // Clear Doc APIs
@@ -194,6 +344,58 @@ app.post('/api/clear-docs/task-status', (req, res) => {
     } else {
       setClearDocTaskStatus(taskKey, status || 'not_needed', note || '')
     }
+    res.json({ success: true })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// Improve Doc APIs
+app.get('/api/improve-docs', (req, res) => {
+  try {
+    const docs = getImproveDocs(req.query)
+    res.json(docs)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.post('/api/improve-docs', (req, res) => {
+  try {
+    const doc = req.body
+    if (!doc.id) {
+      doc.id = 'imp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)
+    }
+    saveImproveDoc(doc)
+    res.json({ success: true, doc })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.put('/api/improve-docs/:id', (req, res) => {
+  try {
+    const doc = { ...req.body, id: req.params.id }
+    saveImproveDoc(doc)
+    res.json({ success: true, doc })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.patch('/api/improve-docs/:id/target-card', (req, res) => {
+  try {
+    const { targetTaskKey } = req.body
+    updateImproveDocTargetCard(req.params.id, targetTaskKey)
+    res.json({ success: true, targetTaskKey })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.delete('/api/improve-docs/:id', (req, res) => {
+  try {
+    deleteImproveDoc(req.params.id)
     res.json({ success: true })
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -357,6 +559,73 @@ app.delete('/api/non-its-feedbacks/:id', (req, res) => {
     res.status(500).json({ error: err.message })
   }
 })
+
+// Issues Management (Quản lý Vấn đề) APIs
+app.get('/api/issues', (req, res) => {
+  try {
+    const list = getIssues(req.query)
+    res.json(list)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.get('/api/issues/stats', (req, res) => {
+  try {
+    const stats = getIssueStats(req.query)
+    res.json(stats)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.post('/api/issues', (req, res) => {
+  try {
+    if (!req.body || (!req.body.content && !req.body.title)) {
+      return res.status(400).json({ error: 'Nội dung hoặc tiêu đề vấn đề không được để trống' })
+    }
+    const saved = saveIssue(req.body)
+    res.json({ success: true, item: saved, id: saved.id })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.put('/api/issues/:id', (req, res) => {
+  try {
+    if (!req.body || (!req.body.content && !req.body.title)) {
+      return res.status(400).json({ error: 'Nội dung hoặc tiêu đề vấn đề không được để trống' })
+    }
+    const saved = saveIssue({ ...req.body, id: req.params.id })
+    res.json({ success: true, item: saved, id: saved.id })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+app.delete('/api/issues/:id', (req, res) => {
+  try {
+    deleteIssue(req.params.id)
+    res.json({ success: true })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// AI Parse & Refine Issue endpoint
+app.post('/api/issues/ai-parse', async (req, res) => {
+  try {
+    const { text, customPrompt } = req.body || {}
+    if (!text || !String(text).trim()) {
+      return res.status(400).json({ error: 'Vui lòng cung cấp nội dung mô tả vấn đề' })
+    }
+    const result = await parseIssueWithAI(text, customPrompt)
+    res.json(result)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
 
 // AI Parse Clear Doc endpoint
 app.post('/api/ai/parse-clear-doc', (req, res) => {
@@ -526,7 +795,7 @@ app.get('/api/automation-analysis', (req, res) => {
   }
   const sprints = [...bySprint.values()]
     .map((row) => ({ ...row, ratio: row.total ? Number(((row.automation / row.total) * 100).toFixed(1)) : 0 }))
-    .sort((a, b) => a.project.localeCompare(b.project) || a.sprint.localeCompare(b.sprint, undefined, { numeric: true, sensitivity: 'base' }))
+    .sort((a, b) => a.project.localeCompare(b.project) || compareSprints(a.sprint, b.sprint))
   const total = filtered.length
   const automation = filtered.filter(isAutomation).length
   res.json({
@@ -566,7 +835,7 @@ app.get('/api/regression-analysis', (req, res) => {
   }
   const sprints = [...bySprint.values()]
     .map((row) => ({ ...row, covered: row.regressionTasks > 0 }))
-    .sort((a, b) => a.project.localeCompare(b.project) || a.sprint.localeCompare(b.sprint, undefined, { numeric: true, sensitivity: 'base' }))
+    .sort((a, b) => a.project.localeCompare(b.project) || compareSprints(a.sprint, b.sprint))
   const coveredSprints = sprints.filter((row) => row.covered).length
   res.json({
     totalSprints: sprints.length,
@@ -585,7 +854,54 @@ const normalizePersonName = (value) => String(value || '')
   .replace(/[\u0300-\u036f]/g, '')
   .replace(/\s+/g, ' ')
 
-app.get('/api/bsc', (req, res) => {
+const tempoQuarterCache = new Map()
+const tempoQuarterAllocCache = new Map()
+
+function getQuarterDateRange(quarter, year) {
+  const y = Number(year) || new Date().getFullYear()
+  const q = String(quarter || 'Q3').toUpperCase()
+  const map = {
+    Q1: {
+      from: `${y}-01-01`,
+      to: `${y}-03-31`,
+      months: [
+        { key: `${y}-01`, label: 'Tháng 1' },
+        { key: `${y}-02`, label: 'Tháng 2' },
+        { key: `${y}-03`, label: 'Tháng 3' },
+      ],
+    },
+    Q2: {
+      from: `${y}-04-01`,
+      to: `${y}-06-30`,
+      months: [
+        { key: `${y}-04`, label: 'Tháng 4' },
+        { key: `${y}-05`, label: 'Tháng 5' },
+        { key: `${y}-06`, label: 'Tháng 6' },
+      ],
+    },
+    Q3: {
+      from: `${y}-07-01`,
+      to: `${y}-09-30`,
+      months: [
+        { key: `${y}-07`, label: 'Tháng 7' },
+        { key: `${y}-08`, label: 'Tháng 8' },
+        { key: `${y}-09`, label: 'Tháng 9' },
+      ],
+    },
+    Q4: {
+      from: `${y}-10-01`,
+      to: `${y}-12-31`,
+      months: [
+        { key: `${y}-10`, label: 'Tháng 10' },
+        { key: `${y}-11`, label: 'Tháng 11' },
+        { key: `${y}-12`, label: 'Tháng 12' },
+      ],
+    },
+  }
+  return map[q] || map.Q3
+}
+
+app.get('/api/bsc', async (req, res) => {
   const allTasks = getTasks().map(decorate)
   const qcName = process.env.JIRA_QC_NAME || 'Nguyễn Phú Thành'
 
@@ -851,6 +1167,279 @@ app.get('/api/bsc', (req, res) => {
     docs: qDocs,
   }
 
+  // 6. ITS Analysis for this Quarter
+  const allIts = getItsTickets()
+  const quarterIts = allIts.filter((t) => {
+    const matchQ = String(t.quarter || '').toUpperCase() === String(selQuarter || '').toUpperCase()
+    const matchY = Number(t.year) === Number(selYear)
+    return matchQ && matchY
+  })
+
+  const isTicketOpen = (t) => ['open', 'to do', 'todo', 'waiting for support', 'waiting for customer', 'backlog', 'reopened'].includes(String(t.status || '').toLowerCase().trim())
+  const isTicketReviewing = (t) => {
+    const s = String(t.status || '').toLowerCase().trim()
+    return ['in review', 'reviewing', 'under review', 'reviewed', 'testing', 'ready to test', 'in progress', 'pending'].includes(s) || s.includes('review')
+  }
+  const isTicketResolved = (t) => ['done', 'resolved', 'closed', 'released', 'rejected', 'not reproducible', "won't do", 'cancelled'].includes(String(t.status || '').toLowerCase().trim())
+  const isTicketBreached = (t) => Boolean(t.slaResolutionBreached || t.slaFirstResponseBreached)
+
+  const itsTotal = quarterIts.length
+  const itsOpenCount = quarterIts.filter(isTicketOpen).length
+  const itsReviewingCount = quarterIts.filter(isTicketReviewing).length
+  const itsResolvedCount = quarterIts.filter(isTicketResolved).length
+  const itsResolvedRate = itsTotal > 0 ? Math.round((itsResolvedCount / itsTotal) * 100) : 0
+  const itsBreachedCount = quarterIts.filter(isTicketBreached).length
+  const itsSlaComplianceRate = itsTotal > 0 ? Math.round(((itsTotal - itsBreachedCount) / itsTotal) * 100) : 100
+  const itsResBreachedCount = quarterIts.filter((t) => Boolean(t.slaResolutionBreached)).length
+  const itsRespBreachedCount = quarterIts.filter((t) => Boolean(t.slaFirstResponseBreached)).length
+  const itsLinkedBugsCount = quarterIts.reduce((sum, t) => sum + (Array.isArray(t.linkedBugs) ? t.linkedBugs.length : 0), 0)
+
+  const itsByClassify = {}
+  for (const t of quarterIts) {
+    const c = t.classify || 'Chưa phân loại'
+    itsByClassify[c] = (itsByClassify[c] || 0) + 1
+  }
+
+  const itsByStatus = {}
+  for (const t of quarterIts) {
+    const s = t.status || 'Khác'
+    itsByStatus[s] = (itsByStatus[s] || 0) + 1
+  }
+
+  const itsAnalysis = {
+    total: itsTotal,
+    openCount: itsOpenCount,
+    reviewingCount: itsReviewingCount,
+    resolvedCount: itsResolvedCount,
+    resolvedRate: itsResolvedRate,
+    breachedCount: itsBreachedCount,
+    slaComplianceRate: itsSlaComplianceRate,
+    slaResolutionBreachedCount: itsResBreachedCount,
+    slaFirstResponseBreachedCount: itsRespBreachedCount,
+    linkedBugsCount: itsLinkedBugsCount,
+    byClassify: itsByClassify,
+    byStatus: itsByStatus,
+    tickets: quarterIts,
+  }
+
+  // 7. Tempo Log Work & Plan vs Actual Analysis for this Quarter (Toàn diện từ mọi nguồn)
+  const qRange = getQuarterDateRange(selQuarter, selYear)
+  const qCacheKey = `${selQuarter}-${selYear}`
+  const nowMs = Date.now()
+  const force = req.query.force === '1' || req.query.force === 'true'
+
+  let tempoWorklogs = []
+  const cachedTempo = tempoQuarterCache.get(qCacheKey)
+  if (!force && cachedTempo && nowMs - cachedTempo.timestamp < 180000) {
+    tempoWorklogs = cachedTempo.data
+  } else {
+    try {
+      tempoWorklogs = await fetchTempoWorklogs(qRange.from, qRange.to)
+      tempoQuarterCache.set(qCacheKey, { data: tempoWorklogs, timestamp: nowMs })
+    } catch (err) {
+      console.error('Không thể lấy Tempo worklogs của quý:', err.message)
+      tempoWorklogs = []
+    }
+  }
+
+  let tempoAllocations = []
+  const cachedAlloc = tempoQuarterAllocCache.get(qCacheKey)
+  if (!force && cachedAlloc && nowMs - cachedAlloc.timestamp < 180000) {
+    tempoAllocations = cachedAlloc.data
+  } else {
+    try {
+      tempoAllocations = await fetchTempoAllocations(qRange.from, qRange.to)
+      tempoQuarterAllocCache.set(qCacheKey, { data: tempoAllocations, timestamp: nowMs })
+    } catch (err) {
+      console.error('Không thể lấy Tempo allocations của quý:', err.message)
+      tempoAllocations = []
+    }
+  }
+
+  // Tổng giờ Actual & Planned từ toàn bộ nguồn
+  const totalActualSeconds = tempoWorklogs.reduce((sum, w) => sum + (Number(w.timeSpentSeconds) || 0), 0)
+  const totalActualHours = Math.round((totalActualSeconds / 3600) * 10) / 10
+
+  const totalPlannedSeconds = tempoAllocations.reduce((sum, item) => sum + (Number(item.seconds) || 0), 0)
+  const totalPlannedHours = Math.round((totalPlannedSeconds / 3600) * 10) / 10
+
+  const completionRate = totalPlannedHours > 0
+    ? Math.round((totalActualHours / totalPlannedHours) * 100)
+    : 0
+  const diffHours = Math.round((totalActualHours - totalPlannedHours) * 10) / 10
+
+  // Phân tích theo từng dự án (Project Breakdown: GOP, SSD, AW, ITS...)
+  const projectMap = new Map()
+  for (const item of tempoAllocations) {
+    const pKey = item.planItem?.project?.key || item.planItem?.key?.split('-')[0] || 'Khác'
+    if (!projectMap.has(pKey)) {
+      projectMap.set(pKey, { project: pKey, plannedSec: 0, actualSec: 0 })
+    }
+    projectMap.get(pKey).plannedSec += (Number(item.seconds) || 0)
+  }
+  for (const w of tempoWorklogs) {
+    const pKey = w.issue?.projectKey || w.issue?.key?.split('-')[0] || 'Khác'
+    if (!projectMap.has(pKey)) {
+      projectMap.set(pKey, { project: pKey, plannedSec: 0, actualSec: 0 })
+    }
+    projectMap.get(pKey).actualSec += (Number(w.timeSpentSeconds) || 0)
+  }
+
+  const projectsBreakdown = [...projectMap.values()].map((p) => {
+    const plannedHours = Math.round((p.plannedSec / 3600) * 10) / 10
+    const actualHours = Math.round((p.actualSec / 3600) * 10) / 10
+    const pDiff = Math.round((actualHours - plannedHours) * 10) / 10
+    const rate = plannedHours > 0 ? Math.round((actualHours / plannedHours) * 100) : (actualHours > 0 ? 100 : 0)
+    return {
+      project: p.project,
+      plannedHours,
+      actualHours,
+      diffHours: pDiff,
+      completionRate: rate,
+    }
+  }).sort((a, b) => b.plannedHours - a.plannedHours || b.actualHours - a.actualHours)
+
+  // Phân tích theo từng tháng trong Quý (Planned vs Actual cả 3 tháng)
+  const monthlyBreakdown = qRange.months.map((mObj) => {
+    const pAlloc = tempoAllocations.filter((item) => (item.start || item.startDate || '').startsWith(mObj.key))
+    const pSec = pAlloc.reduce((sum, item) => sum + (Number(item.seconds) || 0), 0)
+    const pHours = Math.round((pSec / 3600) * 10) / 10
+
+    const aLogs = tempoWorklogs.filter((w) => (w.started || '').startsWith(mObj.key))
+    const aSec = aLogs.reduce((sum, w) => sum + (Number(w.timeSpentSeconds) || 0), 0)
+    const aHours = Math.round((aSec / 3600) * 10) / 10
+
+    const mRate = pHours > 0 ? Math.round((aHours / pHours) * 100) : 0
+    const mDiff = Math.round((aHours - pHours) * 10) / 10
+
+    return {
+      key: mObj.key,
+      label: mObj.label,
+      plannedSeconds: pSec,
+      plannedHours: pHours,
+      actualSeconds: aSec,
+      actualHours: aHours,
+      completionRate: mRate,
+      diffHours: mDiff,
+      worklogsCount: aLogs.length,
+    }
+  })
+
+  // Hợp nhất toàn bộ các task / work items từ cả Plan và Actual của mọi nguồn
+  const itemMap = new Map()
+  for (const item of tempoAllocations) {
+    const k = item.planItem?.key || (item.planItem?.id ? String(item.planItem.id) : null)
+    if (!k) continue
+    if (!itemMap.has(k)) {
+      itemMap.set(k, {
+        key: k,
+        summary: item.description || item.planItem?.summary || '',
+        project: k.split('-')[0],
+        planSeconds: 0,
+        loggedSeconds: 0,
+      })
+    }
+    const entry = itemMap.get(k)
+    entry.planSeconds += (Number(item.seconds) || 0)
+    if (item.description && !entry.summary) entry.summary = item.description
+  }
+
+  for (const w of tempoWorklogs) {
+    const k = w.issue?.key
+    if (!k) continue
+    if (!itemMap.has(k)) {
+      itemMap.set(k, {
+        key: k,
+        summary: w.issue?.summary || '',
+        project: w.issue?.projectKey || k.split('-')[0],
+        planSeconds: 0,
+        loggedSeconds: 0,
+      })
+    }
+    const entry = itemMap.get(k)
+    entry.loggedSeconds += (Number(w.timeSpentSeconds) || 0)
+    if (w.issue?.summary && !entry.summary) entry.summary = w.issue.summary
+  }
+
+  let overloggedTasksCount = 0
+  let totalOverloggedSeconds = 0
+  let onTrackTasksCount = 0
+  let missingPlanTasksCount = 0
+
+  const allItemsList = [...itemMap.values()].map((item) => {
+    const plan = item.planSeconds
+    const logged = item.loggedSeconds
+    let statusType = 'on_track'
+
+    if (plan === 0) {
+      missingPlanTasksCount++
+      statusType = 'missing_plan'
+    } else if (logged > plan) {
+      overloggedTasksCount++
+      totalOverloggedSeconds += (logged - plan)
+      statusType = 'overlogged'
+    } else {
+      onTrackTasksCount++
+      statusType = 'on_track'
+    }
+
+    const diffSeconds = logged - plan
+    const pct = plan > 0 ? Math.round((logged / plan) * 100) : null
+
+    return {
+      key: item.key,
+      summary: item.summary || '',
+      project: item.project || '',
+      planSeconds: plan,
+      planHours: Math.round((plan / 3600) * 10) / 10,
+      loggedSeconds: logged,
+      loggedHours: Math.round((logged / 3600) * 10) / 10,
+      diffHours: Math.round((diffSeconds / 3600) * 10) / 10,
+      pct,
+      statusType,
+    }
+  })
+
+  // Sắp xếp: Vượt plan lên trước, sau đó là actual hours giảm dần
+  allItemsList.sort((a, b) => {
+    if (a.statusType === 'overlogged' && b.statusType !== 'overlogged') return -1
+    if (b.statusType === 'overlogged' && a.statusType !== 'overlogged') return 1
+    return (b.loggedSeconds || 0) - (a.loggedSeconds || 0)
+  })
+
+  const totalOverloggedHours = Math.round((totalOverloggedSeconds / 3600) * 10) / 10
+
+  const tempoAnalysis = {
+    totalPlannedSeconds,
+    totalPlannedHours,
+    totalActualSeconds,
+    totalActualHours,
+    totalLoggedSeconds: totalActualSeconds,
+    totalLoggedHours: totalActualHours,
+    taskTotalPlanHours: totalPlannedHours,
+    taskTotalLoggedHours: totalActualHours,
+    completionRate,
+    planCompletionRate: completionRate,
+    diffHours,
+    totalOverloggedHours,
+    dateRange: { from: qRange.from, to: qRange.to },
+    months: monthlyBreakdown,
+    projects: projectsBreakdown,
+    overloggedCount: overloggedTasksCount,
+    onTrackCount: onTrackTasksCount,
+    missingPlanCount: missingPlanTasksCount,
+    tasks: allItemsList,
+    tempoReportUrl: `https://jira.vexere.net/secure/Tempo.jspa#/reports/planned-vs-actual/bc868685-a3b5-4fba-b024-d57f97612057?chartType=DONUT&from=${qRange.from}&groupBy=project&subType=MONTH&to=${qRange.to}&type=FIXED&worker=JIRAUSER14615`,
+  }
+
+  totals.itsTotal = itsAnalysis.total
+  totals.itsResolved = itsAnalysis.resolvedCount
+  totals.itsResolvedRate = itsAnalysis.resolvedRate
+  totals.itsBreached = itsAnalysis.breachedCount
+  totals.tempoLoggedHours = tempoAnalysis.totalActualHours
+  totals.tempoPlanHours = tempoAnalysis.totalPlannedHours
+  totals.tempoCompletionRate = tempoAnalysis.completionRate
+
   res.json({
     quarter: selQuarter,
     year: selYear,
@@ -869,6 +1458,8 @@ app.get('/api/bsc', (req, res) => {
     automationAnalysis,
     regressionAnalysis,
     clearDocAnalysis,
+    itsAnalysis,
+    tempoAnalysis,
   })
 })
 
@@ -886,7 +1477,7 @@ app.get('/api/filters', (req, res) => {
     projects: uniq(all.map((x) => x.project)).sort(),
     years: uniq(t.map((x) => x.year)).sort(),
     quarters: uniq(t.map((x) => x.quarter)).sort(),
-    sprints: uniq(t.map((x) => x.sprint)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })),
+    sprints: sortSprints(uniq(t.map((x) => x.sprint))),
     statuses: sortStatuses(uniq(t.map((x) => x.status))),
     labels: FIXED_LABELS,
     types: ['Task', 'Bug', 'Support'],
@@ -1006,6 +1597,317 @@ app.get('/api/sprint-analysis', async (_req, res) => {
     }
 
     res.json(results)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// ─── Release Management APIs ───────────────────────────────────────────────────
+
+// Fetch thông tin Jira cho danh sách task phục vụ release
+app.post('/api/release/fetch', async (req, res) => {
+  try {
+    const { taskKeys, rawInput } = req.body || {}
+    let keys = Array.isArray(taskKeys) ? taskKeys : []
+    if (rawInput && typeof rawInput === 'string') {
+      keys = [...keys, ...parseTaskKeys(rawInput)]
+    }
+    keys = Array.from(new Set(keys.filter(Boolean)))
+
+    if (keys.length === 0) {
+      return res.status(400).json({ error: 'Vui lòng cung cấp ít nhất 1 mã task Jira hợp lệ (VD: GOP-4351)' })
+    }
+
+    const { issues, errors } = await fetchJiraIssuesForRelease(keys)
+    res.json({ issues, errors })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Gọi AI tạo thông báo release và tóm tắt In Scope / Out of Scope
+app.post('/api/release/generate', async (req, res) => {
+  try {
+    const { issues, taskKeys, rawInput, headerTitle, teamName, mentionTag, customInstructions } = req.body || {}
+
+    let targetIssues = Array.isArray(issues) ? issues : []
+    if (targetIssues.length === 0) {
+      let keys = Array.isArray(taskKeys) ? taskKeys : []
+      if (rawInput && typeof rawInput === 'string') {
+        keys = [...keys, ...parseTaskKeys(rawInput)]
+      }
+      keys = Array.from(new Set(keys.filter(Boolean)))
+
+      if (keys.length === 0) {
+        return res.status(400).json({ error: 'Thiếu danh sách mã task để tạo release' })
+      }
+
+      const fetched = await fetchJiraIssuesForRelease(keys)
+      targetIssues = fetched.issues
+    }
+
+    if (targetIssues.length === 0) {
+      return res.status(400).json({ error: 'Không lấy được thông tin của task nào từ Jira' })
+    }
+
+    const result = await generateReleaseWithAI({
+      issues: targetIssues,
+      headerTitle: headerTitle !== undefined ? headerTitle : 'GMS RELEASED PROD',
+      teamName: teamName || 'Team GMS',
+      mentionTag: mentionTag !== undefined ? mentionTag : '@channel',
+      customInstructions: customInstructions || '',
+    })
+
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lấy cấu hình AI
+app.get('/api/release/config', (req, res) => {
+  try {
+    const cfg = getAiConfig()
+    res.json({
+      ...cfg,
+      apiKey: cfg.apiKey ? '••••••••' + cfg.apiKey.slice(-4) : '',
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lưu cấu hình AI
+app.post('/api/release/config', (req, res) => {
+  try {
+    const saved = saveAiConfig(req.body || {})
+    res.json(saved)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lấy lịch sử Release
+app.get('/api/release/history', (req, res) => {
+  try {
+    const history = getReleaseHistory()
+    res.json(history)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lưu lịch sử Release
+app.post('/api/release/history', (req, res) => {
+  try {
+    const saved = saveReleaseHistory(req.body || {})
+    res.json(saved)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Xóa lịch sử Release
+app.delete('/api/release/history/:id', (req, res) => {
+  try {
+    deleteReleaseHistory(req.params.id)
+    res.json({ success: true })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// ─── GMS Automation (Playwright GitLab CI/CD & Jira Zephyr Scale) ───────────
+
+// Lấy trạng thái toàn bộ các Cycle GMS + Hàng chờ CI
+app.get('/api/gms-automation/state', async (req, res) => {
+  try {
+    let state = buildGmsAutomationState()
+    // Nếu chưa từng đồng bộ lần nào (savedAt rỗng hết), tự động đồng bộ lần đầu từ Jira Zephyr
+    const hasAnySnapshot = state.cycles.some((c) => Boolean(c.savedAt))
+    if (!hasAnySnapshot && req.query.autoSync !== '0') {
+      await syncAllGmsCycles()
+      state = buildGmsAutomationState()
+    }
+    res.json(state)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Đồng bộ 1 Cycle hoặc toàn bộ nhóm Cycle (regression / task) từ Jira Zephyr
+app.post('/api/gms-automation/sync', async (req, res) => {
+  try {
+    const { cycleKey, group } = req.body || {}
+    if (cycleKey) {
+      await syncGmsCycle(cycleKey)
+    } else if (group === 'task') {
+      await syncAllGmsTaskCycles()
+    } else {
+      await syncAllGmsCycles()
+    }
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Thêm Cycle hoặc 1 Test Case vào hàng chờ GitLab CI/CD
+app.post('/api/gms-automation/enqueue', async (req, res) => {
+  try {
+    const { cycleKey, caseKey = 'ALL' } = req.body || {}
+    if (!cycleKey) {
+      return res.status(400).json({ error: 'Thiếu mã cycleKey (VD: SSD-C494)' })
+    }
+    const item = await enqueueGmsRun({ cycleKey, caseKey })
+    res.json({ item, state: buildGmsAutomationState() })
+  } catch (e) {
+    res.status(e.needConfig ? 400 : 500).json({
+      error: e.message,
+      needConfig: Boolean(e.needConfig),
+    })
+  }
+})
+
+// Kiểm tra lại đồng bộ (Recheck GitLab pipeline/job + đồng bộ Jira)
+app.post('/api/gms-automation/recheck', async (req, res) => {
+  try {
+    const { runId, cycleKey } = req.body || {}
+    await recheckGmsQueue(runId || null)
+    if (cycleKey) {
+      await syncGmsCycle(cycleKey)
+    }
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Gửi lệnh bắt đầu (play) cho manual job đang chờ xác nhận
+app.post('/api/gms-automation/play-job', async (req, res) => {
+  try {
+    const { runId } = req.body || {}
+    if (!runId) return res.status(400).json({ error: 'Thiếu runId' })
+    await playGmsQueueJob(runId)
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Kết thúc lượt lỗi (Acknowledge/Dismiss lượt chạy lỗi để mở khóa hàng chờ)
+app.post('/api/gms-automation/finish-error', async (req, res) => {
+  try {
+    const { runId } = req.body || {}
+    if (!runId) return res.status(400).json({ error: 'Thiếu runId' })
+    await finishGmsErrorRun(runId)
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lấy danh sách video attachments của 1 execution trên Jira
+app.get('/api/gms-automation/attachments/:executionId', async (req, res) => {
+  try {
+    const attachments = await getExecutionAttachments(req.params.executionId)
+    res.json({ attachments })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Stream trực tiếp file video .webm từ Jira (có hỗ trợ HTTP Range)
+app.get('/api/gms-automation/video/:attachmentId', async (req, res) => {
+  try {
+    await streamVideoAttachment(req.params.attachmentId, req, res)
+  } catch (e) {
+    if (!res.headersSent) {
+      res.status(500).json({ error: e.message })
+    }
+  }
+})
+
+// Lấy cấu hình GitLab CI
+app.get('/api/gms-automation/config', (req, res) => {
+  try {
+    const cfg = getGmsGitlabConfig()
+    res.json({
+      gitlabUrl: cfg.gitlabUrl,
+      projectId: cfg.projectId,
+      repoPath: cfg.repoPath,
+      branch: cfg.branch,
+      repoWebUrl: cfg.repoWebUrl,
+      hasToken: cfg.hasToken,
+      maskedToken: cfg.token ? '••••••••' + cfg.token.slice(-4) : '',
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lưu cấu hình GitLab CI
+app.post('/api/gms-automation/config', async (req, res) => {
+  try {
+    const saved = saveGmsGitlabConfig(req.body || {})
+    const testResult = saved.hasToken ? await testGitlabConnection() : null
+    res.json({
+      config: {
+        gitlabUrl: saved.gitlabUrl,
+        projectId: saved.projectId,
+        repoPath: saved.repoPath,
+        branch: saved.branch,
+        repoWebUrl: saved.repoWebUrl,
+        hasToken: saved.hasToken,
+        maskedToken: saved.token ? '••••••••' + saved.token.slice(-4) : '',
+      },
+      connection: testResult,
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Kiểm tra kết nối GitLab
+app.post('/api/gms-automation/test-connection', async (req, res) => {
+  try {
+    const result = await testGitlabConnection()
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message })
+  }
+})
+
+// Lấy báo cáo độ ổn định & lịch sử chạy (tách riêng regression và task)
+app.get('/api/gms-automation/reports', (req, res) => {
+  try {
+    const category = req.query.category === 'task' ? 'task' : 'regression'
+    const days = req.query.days !== undefined ? Number(req.query.days) : 30
+    const cycleKey = String(req.query.cycleKey || '').trim()
+    const report = getGmsStabilityReport({ category, days, cycleKey })
+    res.json(report)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lưu báo cáo thủ công (snapshot hiện tại của nhóm regression hoặc task)
+app.post('/api/gms-automation/reports/snapshot', (req, res) => {
+  try {
+    const { category = 'regression', cycleKey = '', note = '' } = req.body || {}
+    const safeCategory = category === 'task' ? 'task' : 'regression'
+    const result = saveManualReportSnapshot({ category: safeCategory, cycleKey, note })
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Xóa 1 bản ghi lịch sử báo cáo
+app.delete('/api/gms-automation/reports/:id', (req, res) => {
+  try {
+    removeGmsReportEntry(req.params.id)
+    res.json({ ok: true })
   } catch (e) {
     res.status(500).json({ error: e.message })
   }
