@@ -6,6 +6,20 @@ import { STATUS_ORDER, computeAggregates, decorate } from './kpi.js'
 import { fetchJiraIssuesForRelease, generateReleaseWithAI, parseTaskKeys, getAiConfig, saveAiConfig } from './release.js'
 import { sortSprints, compareSprints } from './sprints.js'
 import { parseIssueWithAI } from './issues-ai.js'
+import {
+  buildGmsAutomationState,
+  syncGmsCycle,
+  syncAllGmsCycles,
+  getExecutionAttachments,
+  streamVideoAttachment,
+  getGmsGitlabConfig,
+  saveGmsGitlabConfig,
+  testGitlabConnection,
+  enqueueGmsRun,
+  recheckGmsQueue,
+  playGmsQueueJob,
+  finishGmsErrorRun,
+} from './gms-automation.js'
 
 const app = express()
 app.use(express.json({ limit: '50mb' }))
@@ -1696,6 +1710,165 @@ app.delete('/api/release/history/:id', (req, res) => {
     res.json({ success: true })
   } catch (e) {
     res.status(500).json({ error: e.message })
+  }
+})
+
+// ─── GMS Automation (Playwright GitLab CI/CD & Jira Zephyr Scale) ───────────
+
+// Lấy trạng thái toàn bộ các Cycle GMS + Hàng chờ CI
+app.get('/api/gms-automation/state', async (req, res) => {
+  try {
+    let state = buildGmsAutomationState()
+    // Nếu chưa từng đồng bộ lần nào (savedAt rỗng hết), tự động đồng bộ lần đầu từ Jira Zephyr
+    const hasAnySnapshot = state.cycles.some((c) => Boolean(c.savedAt))
+    if (!hasAnySnapshot && req.query.autoSync !== '0') {
+      await syncAllGmsCycles()
+      state = buildGmsAutomationState()
+    }
+    res.json(state)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Đồng bộ 1 Cycle hoặc toàn bộ 15 Cycle GMS từ Jira Zephyr
+app.post('/api/gms-automation/sync', async (req, res) => {
+  try {
+    const { cycleKey } = req.body || {}
+    if (cycleKey) {
+      await syncGmsCycle(cycleKey)
+    } else {
+      await syncAllGmsCycles()
+    }
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Thêm Cycle hoặc 1 Test Case vào hàng chờ GitLab CI/CD
+app.post('/api/gms-automation/enqueue', async (req, res) => {
+  try {
+    const { cycleKey, caseKey = 'ALL' } = req.body || {}
+    if (!cycleKey) {
+      return res.status(400).json({ error: 'Thiếu mã cycleKey (VD: SSD-C494)' })
+    }
+    const item = await enqueueGmsRun({ cycleKey, caseKey })
+    res.json({ item, state: buildGmsAutomationState() })
+  } catch (e) {
+    res.status(e.needConfig ? 400 : 500).json({
+      error: e.message,
+      needConfig: Boolean(e.needConfig),
+    })
+  }
+})
+
+// Kiểm tra lại đồng bộ (Recheck GitLab pipeline/job + đồng bộ Jira)
+app.post('/api/gms-automation/recheck', async (req, res) => {
+  try {
+    const { runId, cycleKey } = req.body || {}
+    await recheckGmsQueue(runId || null)
+    if (cycleKey) {
+      await syncGmsCycle(cycleKey)
+    }
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Gửi lệnh bắt đầu (play) cho manual job đang chờ xác nhận
+app.post('/api/gms-automation/play-job', async (req, res) => {
+  try {
+    const { runId } = req.body || {}
+    if (!runId) return res.status(400).json({ error: 'Thiếu runId' })
+    await playGmsQueueJob(runId)
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Kết thúc lượt lỗi (Acknowledge/Dismiss lượt chạy lỗi để mở khóa hàng chờ)
+app.post('/api/gms-automation/finish-error', async (req, res) => {
+  try {
+    const { runId } = req.body || {}
+    if (!runId) return res.status(400).json({ error: 'Thiếu runId' })
+    await finishGmsErrorRun(runId)
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lấy danh sách video attachments của 1 execution trên Jira
+app.get('/api/gms-automation/attachments/:executionId', async (req, res) => {
+  try {
+    const attachments = await getExecutionAttachments(req.params.executionId)
+    res.json({ attachments })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Stream trực tiếp file video .webm từ Jira (có hỗ trợ HTTP Range)
+app.get('/api/gms-automation/video/:attachmentId', async (req, res) => {
+  try {
+    await streamVideoAttachment(req.params.attachmentId, req, res)
+  } catch (e) {
+    if (!res.headersSent) {
+      res.status(500).json({ error: e.message })
+    }
+  }
+})
+
+// Lấy cấu hình GitLab CI
+app.get('/api/gms-automation/config', (req, res) => {
+  try {
+    const cfg = getGmsGitlabConfig()
+    res.json({
+      gitlabUrl: cfg.gitlabUrl,
+      projectId: cfg.projectId,
+      repoPath: cfg.repoPath,
+      branch: cfg.branch,
+      repoWebUrl: cfg.repoWebUrl,
+      hasToken: cfg.hasToken,
+      maskedToken: cfg.token ? '••••••••' + cfg.token.slice(-4) : '',
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lưu cấu hình GitLab CI
+app.post('/api/gms-automation/config', async (req, res) => {
+  try {
+    const saved = saveGmsGitlabConfig(req.body || {})
+    const testResult = saved.hasToken ? await testGitlabConnection() : null
+    res.json({
+      config: {
+        gitlabUrl: saved.gitlabUrl,
+        projectId: saved.projectId,
+        repoPath: saved.repoPath,
+        branch: saved.branch,
+        repoWebUrl: saved.repoWebUrl,
+        hasToken: saved.hasToken,
+        maskedToken: saved.token ? '••••••••' + saved.token.slice(-4) : '',
+      },
+      connection: testResult,
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Kiểm tra kết nối GitLab
+app.post('/api/gms-automation/test-connection', async (req, res) => {
+  try {
+    const result = await testGitlabConnection()
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ ok: false, error: e.message })
   }
 })
 

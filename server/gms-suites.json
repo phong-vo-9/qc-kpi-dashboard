@@ -1,0 +1,1031 @@
+[
+  {
+    "id": "GMS_ANYEUCAUKHIHUYDON",
+    "project": "GMS",
+    "name": "GMS PROD anYeuCauKhiHuyDon",
+    "cycleKey": "SSD-C494",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_ANYEUCAUKHIHUYDON",
+    "cases": [
+      {
+        "key": "SSD-T7693",
+        "name": "GMS PROD - anYeuCauKhiHuyDon - TC01 - Đơn hàng thông thường: Tạo yêu cầu Hủy -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "title": "TC01 - Đơn hàng thông thường: Tạo yêu cầu Hủy -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "file": "anYeuCauKhiHuyDon.spec.ts",
+        "identity": "gms-f3328314e0f2db87f367"
+      },
+      {
+        "key": "SSD-T7694",
+        "name": "GMS PROD - anYeuCauKhiHuyDon - TC02 - Đơn hàng thông thường: Tạo yêu cầu Sửa cước -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "title": "TC02 - Đơn hàng thông thường: Tạo yêu cầu Sửa cước -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "file": "anYeuCauKhiHuyDon.spec.ts",
+        "identity": "gms-00353ead720a1b19e94e"
+      },
+      {
+        "key": "SSD-T7695",
+        "name": "GMS PROD - anYeuCauKhiHuyDon - TC03 - Đơn lấy tận nơi: Tạo yêu cầu Hủy lấy -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "title": "TC03 - Đơn lấy tận nơi: Tạo yêu cầu Hủy lấy -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "file": "anYeuCauKhiHuyDon.spec.ts",
+        "identity": "gms-ff9629796e06456dab35"
+      },
+      {
+        "key": "SSD-T7696",
+        "name": "GMS PROD - anYeuCauKhiHuyDon - TC04 - Đơn lấy tận nơi: Tạo yêu cầu Sửa thông tin lấy -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "title": "TC04 - Đơn lấy tận nơi: Tạo yêu cầu Sửa thông tin lấy -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "file": "anYeuCauKhiHuyDon.spec.ts",
+        "identity": "gms-3d6e7f5972fe5aa27b9d"
+      },
+      {
+        "key": "SSD-T7697",
+        "name": "GMS PROD - anYeuCauKhiHuyDon - TC05 - Đơn giao tận nơi: Tạo yêu cầu Hủy giao -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "title": "TC05 - Đơn giao tận nơi: Tạo yêu cầu Hủy giao -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "file": "anYeuCauKhiHuyDon.spec.ts",
+        "identity": "gms-00a83f69c0dcac578343"
+      },
+      {
+        "key": "SSD-T7698",
+        "name": "GMS PROD - anYeuCauKhiHuyDon - TC06 - Đơn giao tận nơi: Tạo yêu cầu Sửa thông tin giao -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "title": "TC06 - Đơn giao tận nơi: Tạo yêu cầu Sửa thông tin giao -> Hủy đơn -> Verify yêu cầu không còn hiển thị trong Quản lý yêu cầu",
+        "file": "anYeuCauKhiHuyDon.spec.ts",
+        "identity": "gms-6a91903f1532f5191061"
+      }
+    ]
+  },
+  {
+    "id": "GMS_CAPNHATDON",
+    "project": "GMS",
+    "name": "GMS PROD capnhatdon",
+    "cycleKey": "SSD-C495",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_CAPNHATDON",
+    "cases": [
+      {
+        "key": "SSD-T7699",
+        "name": "GMS PROD - capnhatdon - Verify user cập nhật VP gửi khi đơn ở kho gửi thành công",
+        "title": "Verify user cập nhật VP gửi khi đơn ở kho gửi thành công",
+        "file": "capnhatdon.spec.ts",
+        "identity": "gms-87e1e5fe000589433c72"
+      },
+      {
+        "key": "SSD-T7700",
+        "name": "GMS PROD - capnhatdon - Verify user cập nhật VP gửi khi đơn ở kho nhận thành công",
+        "title": "Verify user cập nhật VP gửi khi đơn ở kho nhận thành công",
+        "file": "capnhatdon.spec.ts",
+        "identity": "gms-d81858e6811e5aa27e0a"
+      },
+      {
+        "key": "SSD-T7701",
+        "name": "GMS PROD - capnhatdon - Verify user cập nhật VP nhận khi đơn ở kho gửi thành công",
+        "title": "Verify user cập nhật VP nhận khi đơn ở kho gửi thành công",
+        "file": "capnhatdon.spec.ts",
+        "identity": "gms-4e3fa7e873f8c49eed82"
+      },
+      {
+        "key": "SSD-T7702",
+        "name": "GMS PROD - capnhatdon - Verify user cập nhật VP nhận khi đơn ở kho nhận thành công",
+        "title": "Verify user cập nhật VP nhận khi đơn ở kho nhận thành công",
+        "file": "capnhatdon.spec.ts",
+        "identity": "gms-b8dd3a8ab4640146cc23"
+      },
+      {
+        "key": "SSD-T7703",
+        "name": "GMS PROD - capnhatdon - Verify user cập nhật tên, SĐT và trạng thái thu hộ thành đã trả người gửi tại tab Hàng đã giao thành công",
+        "title": "Verify user cập nhật tên, SĐT và trạng thái thu hộ thành đã trả người gửi tại tab Hàng đã giao thành công",
+        "file": "capnhatdon.spec.ts",
+        "identity": "gms-df1e3b004ccc07cefd6e"
+      }
+    ]
+  },
+  {
+    "id": "GMS_CHUYENHOAN",
+    "project": "GMS",
+    "name": "GMS PROD chuyenhoan",
+    "cycleKey": "SSD-C496",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_CHUYENHOAN",
+    "cases": [
+      {
+        "key": "SSD-T7704",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao VP CC thành công",
+        "title": "Verify user chuyển hoàn đơn giao VP CC thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-31941a99082b0b40feba"
+      },
+      {
+        "key": "SSD-T7705",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao VP CC có thu hộ thành công",
+        "title": "Verify user chuyển hoàn đơn giao VP CC có thu hộ thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-bb1c6f5fc2dfc80d6ddb"
+      },
+      {
+        "key": "SSD-T7706",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao VP CR thành công",
+        "title": "Verify user chuyển hoàn đơn giao VP CR thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-cc75d5640e39e8525cde"
+      },
+      {
+        "key": "SSD-T7707",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao dọc đường CC thành công",
+        "title": "Verify user chuyển hoàn đơn giao dọc đường CC thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-0a7e92d596c6a6f95eac"
+      },
+      {
+        "key": "SSD-T7708",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao dọc đường CC có thu hộ thành công",
+        "title": "Verify user chuyển hoàn đơn giao dọc đường CC có thu hộ thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-50125957757880007df8"
+      },
+      {
+        "key": "SSD-T7709",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao dọc đường CR thành công",
+        "title": "Verify user chuyển hoàn đơn giao dọc đường CR thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-3b83d2e6e2a27848bbc9"
+      },
+      {
+        "key": "SSD-T7710",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao tận nơi CC thành công",
+        "title": "Verify user chuyển hoàn đơn giao tận nơi CC thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-856e583f7397363fd342"
+      },
+      {
+        "key": "SSD-T7711",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao tận nơi CC có thu hộ thành công",
+        "title": "Verify user chuyển hoàn đơn giao tận nơi CC có thu hộ thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-c7bd9961946100550f58"
+      },
+      {
+        "key": "SSD-T7712",
+        "name": "GMS PROD - chuyenhoan - Verify user chuyển hoàn đơn giao tận nơi CR thành công",
+        "title": "Verify user chuyển hoàn đơn giao tận nơi CR thành công",
+        "file": "chuyenhoan.spec.ts",
+        "identity": "gms-7746b8fe287464d803bc"
+      }
+    ]
+  },
+  {
+    "id": "GMS_CHUYENHOANMOI",
+    "project": "GMS",
+    "name": "GMS PROD chuyenhoanmoi",
+    "cycleKey": "SSD-C497",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_CHUYENHOANMOI",
+    "cases": [
+      {
+        "key": "SSD-T7713",
+        "name": "GMS PROD - chuyenhoanmoi - TC01: Chuyển hoàn đơn hàng tại kho nhận thành công",
+        "title": "TC01: Chuyển hoàn đơn hàng tại kho nhận thành công",
+        "file": "chuyenhoanmoi.spec.ts",
+        "identity": "gms-5f3ffeb6bac296dd33b7"
+      },
+      {
+        "key": "SSD-T7714",
+        "name": "GMS PROD - chuyenhoanmoi - TC02: Hoàn tác thao tác chuyển hoàn tại form Sửa đơn",
+        "title": "TC02: Hoàn tác thao tác chuyển hoàn tại form Sửa đơn",
+        "file": "chuyenhoanmoi.spec.ts",
+        "identity": "gms-ec5f67fe14c97e85f23f"
+      },
+      {
+        "key": "SSD-T7715",
+        "name": "GMS PROD - chuyenhoanmoi - TC03: Tự động sắp xếp lộ trình khi nhấn Chuyển hoàn về VP gửi (VP C -> VP B -> VP A)",
+        "title": "TC03: Tự động sắp xếp lộ trình khi nhấn Chuyển hoàn về VP gửi (VP C -> VP B -> VP A)",
+        "file": "chuyenhoanmoi.spec.ts",
+        "identity": "gms-e4ea0f7cf87e4f120568"
+      },
+      {
+        "key": "SSD-T7716",
+        "name": "GMS PROD - chuyenhoanmoi - TC04: Báo lỗi khi chọn VP nhận mới khác với VP gửi khi chuyển hoàn",
+        "title": "TC04: Báo lỗi khi chọn VP nhận mới khác với VP gửi khi chuyển hoàn",
+        "file": "chuyenhoanmoi.spec.ts",
+        "identity": "gms-b2b0c7e297b4871d7bad"
+      }
+    ]
+  },
+  {
+    "id": "GMS_CHUYENKHO",
+    "project": "GMS",
+    "name": "GMS PROD chuyenkho",
+    "cycleKey": "SSD-C498",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_CHUYENKHO",
+    "cases": [
+      {
+        "key": "SSD-T7717",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao VP CC thành công",
+        "title": "Verify user chuyển kho đơn giao VP CC thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-a390d58a4490e5e22cbb"
+      },
+      {
+        "key": "SSD-T7718",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao VP CC có thu hộ thành công",
+        "title": "Verify user chuyển kho đơn giao VP CC có thu hộ thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-6e7317ecba65d7b61a71"
+      },
+      {
+        "key": "SSD-T7719",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao VP CR thành công",
+        "title": "Verify user chuyển kho đơn giao VP CR thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-31dc4117934a27fd144a"
+      },
+      {
+        "key": "SSD-T7720",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao dọc đường CC thành công",
+        "title": "Verify user chuyển kho đơn giao dọc đường CC thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-b15d8b3d4734624906a8"
+      },
+      {
+        "key": "SSD-T7721",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao dọc đường CC có thu hộ thành công",
+        "title": "Verify user chuyển kho đơn giao dọc đường CC có thu hộ thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-5083ac6186814c38e46e"
+      },
+      {
+        "key": "SSD-T7722",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao dọc đường CR thành công",
+        "title": "Verify user chuyển kho đơn giao dọc đường CR thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-dc83b4805d4ce2432f3a"
+      },
+      {
+        "key": "SSD-T7723",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao tận nơi CC thành công",
+        "title": "Verify user chuyển kho đơn giao tận nơi CC thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-3e843bea8338481d04fc"
+      },
+      {
+        "key": "SSD-T7724",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao tận nơi CC có thu hộ thành công",
+        "title": "Verify user chuyển kho đơn giao tận nơi CC có thu hộ thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-006dbddf49b3f42dfc38"
+      },
+      {
+        "key": "SSD-T7725",
+        "name": "GMS PROD - chuyenkho - Verify user chuyển kho đơn giao tận nơi CR thành công",
+        "title": "Verify user chuyển kho đơn giao tận nơi CR thành công",
+        "file": "chuyenkho.spec.ts",
+        "identity": "gms-4e446cd27773aa69b253"
+      }
+    ]
+  },
+  {
+    "id": "GMS_CHUYENKHOMOI",
+    "project": "GMS",
+    "name": "GMS PROD chuyenkhomoi",
+    "cycleKey": "SSD-C499",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_CHUYENKHOMOI",
+    "cases": [
+      {
+        "key": "SSD-T7726",
+        "name": "GMS PROD - chuyenkhomoi - TC1: Thêm nhiều VP chuyển kho và chạy luồng E2E đến giao hàng",
+        "title": "TC1: Thêm nhiều VP chuyển kho và chạy luồng E2E đến giao hàng",
+        "file": "chuyenkhomoi.spec.ts",
+        "identity": "gms-43f9ab06500796b8c056"
+      },
+      {
+        "key": "SSD-T7727",
+        "name": "GMS PROD - chuyenkhomoi - TC2: Đổi thứ tự VP chuyển kho bằng Drag & Drop",
+        "title": "TC2: Đổi thứ tự VP chuyển kho bằng Drag & Drop",
+        "file": "chuyenkhomoi.spec.ts",
+        "identity": "gms-23c449dc4ec9a2fb39ee"
+      },
+      {
+        "key": "SSD-T7728",
+        "name": "GMS PROD - chuyenkhomoi - TC3: Xóa VP chuyển kho khi đang tạo đơn (Validation)",
+        "title": "TC3: Xóa VP chuyển kho khi đang tạo đơn (Validation)",
+        "file": "chuyenkhomoi.spec.ts",
+        "identity": "gms-86a00d2c4b956ecb5997"
+      },
+      {
+        "key": "SSD-T7729",
+        "name": "GMS PROD - chuyenkhomoi - TC4: Chuyển đích đến thành VP trung chuyển hiện tại",
+        "title": "TC4: Chuyển đích đến thành VP trung chuyển hiện tại",
+        "file": "chuyenkhomoi.spec.ts",
+        "identity": "gms-289b944e62c8e05a738b"
+      },
+      {
+        "key": "SSD-T7730",
+        "name": "GMS PROD - chuyenkhomoi - TC5: Thêm VP chuyển kho khi đơn đang ở kho nhận và chạy luồng E2E đến giao hàng",
+        "title": "TC5: Thêm VP chuyển kho khi đơn đang ở kho nhận và chạy luồng E2E đến giao hàng",
+        "file": "chuyenkhomoi.spec.ts",
+        "identity": "gms-319083f959778d7da4d6"
+      },
+      {
+        "key": "SSD-T7731",
+        "name": "GMS PROD - chuyenkhomoi - TC6: Cập nhật VP nhận trùng với VP chuyển kho tại kho nhận (Validation)",
+        "title": "TC6: Cập nhật VP nhận trùng với VP chuyển kho tại kho nhận (Validation)",
+        "file": "chuyenkhomoi.spec.ts",
+        "identity": "gms-2ced87e4697ba388a8b7"
+      },
+      {
+        "key": "SSD-T7732",
+        "name": "GMS PROD - chuyenkhomoi - TC7: Báo lỗi khi cập nhật VP nhận mới trùng với VP gửi",
+        "title": "TC7: Báo lỗi khi cập nhật VP nhận mới trùng với VP gửi",
+        "file": "chuyenkhomoi.spec.ts",
+        "identity": "gms-f6eda319ecaa7d8bd7b5"
+      }
+    ]
+  },
+  {
+    "id": "GMS_DOIMATKHAULANDAU",
+    "project": "GMS",
+    "name": "GMS PROD doimatkhaulandau",
+    "cycleKey": "SSD-C500",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_DOIMATKHAULANDAU",
+    "blockedReason": "Chờ tài khoản test riêng và quy trình reset trạng thái pending đổi mật khẩu.",
+    "cases": [
+      {
+        "key": "SSD-T7733",
+        "name": "GMS PROD - doimatkhaulandau - TC001 - Tài khoản pending hiển thị modal đổi mật khẩu",
+        "title": "TC001 - Tài khoản pending hiển thị modal đổi mật khẩu",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-81b19ec2f5265606c61a"
+      },
+      {
+        "key": "SSD-T7734",
+        "name": "GMS PROD - doimatkhaulandau - TC002 - Mật khẩu mới không hợp lệ: abc",
+        "title": "TC002 - Mật khẩu mới không hợp lệ: abc",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-c13a79f07867ac1fd74a"
+      },
+      {
+        "key": "SSD-T7735",
+        "name": "GMS PROD - doimatkhaulandau - TC002 - Mật khẩu mới không hợp lệ: Aa1",
+        "title": "TC002 - Mật khẩu mới không hợp lệ: Aa1",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-43f2fe82f04308e72eec"
+      },
+      {
+        "key": "SSD-T7736",
+        "name": "GMS PROD - doimatkhaulandau - TC002 - Mật khẩu mới không hợp lệ: thanhtest1",
+        "title": "TC002 - Mật khẩu mới không hợp lệ: thanhtest1",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-1ba230f78a55e662d685"
+      },
+      {
+        "key": "SSD-T7737",
+        "name": "GMS PROD - doimatkhaulandau - TC002 - Mật khẩu mới không hợp lệ: THANHTEST1",
+        "title": "TC002 - Mật khẩu mới không hợp lệ: THANHTEST1",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-dbda0e9f6087e9ee1928"
+      },
+      {
+        "key": "SSD-T7738",
+        "name": "GMS PROD - doimatkhaulandau - TC002 - Mật khẩu mới không hợp lệ: Thanhtest",
+        "title": "TC002 - Mật khẩu mới không hợp lệ: Thanhtest",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-0a540f43cfcbc146afce"
+      },
+      {
+        "key": "SSD-T7739",
+        "name": "GMS PROD - doimatkhaulandau - TC003 - Trường rỗng hiển thị message bắt buộc",
+        "title": "TC003 - Trường rỗng hiển thị message bắt buộc",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-489856def1bcdf66cd32"
+      },
+      {
+        "key": "SSD-T7740",
+        "name": "GMS PROD - doimatkhaulandau - TC004 - Không cho dùng lại mật khẩu hiện tại",
+        "title": "TC004 - Không cho dùng lại mật khẩu hiện tại",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-1b5685ec2fa6018c6d1e"
+      },
+      {
+        "key": "SSD-T7741",
+        "name": "GMS PROD - doimatkhaulandau - TC005 - Đổi mật khẩu thành công và mật khẩu cũ bị từ chối",
+        "title": "TC005 - Đổi mật khẩu thành công và mật khẩu cũ bị từ chối",
+        "file": "doimatkhaulandau.spec.ts",
+        "identity": "gms-8ed402e5495746d0c2f2"
+      }
+    ]
+  },
+  {
+    "id": "GMS_GIAOHANG",
+    "project": "GMS",
+    "name": "GMS PROD giaohang",
+    "cycleKey": "SSD-C501",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_GIAOHANG",
+    "cases": [
+      {
+        "key": "SSD-T7742",
+        "name": "GMS PROD - giaohang - Verify user giao hàng với đơn giao VP CC thành công",
+        "title": "Verify user giao hàng với đơn giao VP CC thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-e15994b36db1716c28bd"
+      },
+      {
+        "key": "SSD-T7743",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao VP chưa cước có thu hộ thành công",
+        "title": "Verify user giao hàng đơn giao VP chưa cước có thu hộ thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-67f261cb0f1ed71085f1"
+      },
+      {
+        "key": "SSD-T7744",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao VP CR thành công",
+        "title": "Verify user giao hàng đơn giao VP CR thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-11fa938df12604d14f78"
+      },
+      {
+        "key": "SSD-T7745",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao dọc đường chưa cước thành công",
+        "title": "Verify user giao hàng đơn giao dọc đường chưa cước thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-8160e91c23f2c463b12e"
+      },
+      {
+        "key": "SSD-T7746",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao dọc đường chưa cước có thu hộ thành công",
+        "title": "Verify user giao hàng đơn giao dọc đường chưa cước có thu hộ thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-764604f3d22aa0c13ff9"
+      },
+      {
+        "key": "SSD-T7747",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn dọc đường đường CR thành công",
+        "title": "Verify user giao hàng đơn dọc đường đường CR thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-0b65c995fc1be7e4891f"
+      },
+      {
+        "key": "SSD-T7748",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao tận nơi chưa cước thành công",
+        "title": "Verify user giao hàng đơn giao tận nơi chưa cước thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-a22ed42585cb03501ffa"
+      },
+      {
+        "key": "SSD-T7749",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao tận nơi chưa cước có thu hộ thành công",
+        "title": "Verify user giao hàng đơn giao tận nơi chưa cước có thu hộ thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-24fdbb93893b621cac1f"
+      },
+      {
+        "key": "SSD-T7750",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao tận nơi CR thành công",
+        "title": "Verify user giao hàng đơn giao tận nơi CR thành công",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-cd92405077823dbb54f7"
+      },
+      {
+        "key": "SSD-T7751",
+        "name": "GMS PROD - giaohang - Verify user giao hàng đơn giao dọc đường từ tab Trên xe qua Lưu và giao hàng",
+        "title": "Verify user giao hàng đơn giao dọc đường từ tab Trên xe qua Lưu và giao hàng",
+        "file": "giaohang.spec.ts",
+        "identity": "gms-783009b07faa0b531957"
+      }
+    ]
+  },
+  {
+    "id": "GMS_GIAONHAN",
+    "project": "GMS",
+    "name": "GMS PROD giaonhan",
+    "cycleKey": "SSD-C502",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_GIAONHAN",
+    "cases": [
+      {
+        "key": "SSD-T7752",
+        "name": "GMS PROD - giaonhan - Verify user tạo đơn lấy tận nơi, gán tài xế nội bộ, hoàn thành, luân chuyển và giao đơn thành công",
+        "title": "Verify user tạo đơn lấy tận nơi, gán tài xế nội bộ, hoàn thành, luân chuyển và giao đơn thành công",
+        "file": "giaonhan.spec.ts",
+        "identity": "gms-406543e9b70d287740e8"
+      },
+      {
+        "key": "SSD-T7753",
+        "name": "GMS PROD - giaonhan - Verify user tạo đơn giao tận nơi, luân chuyển kho nhận, gán tài xế nội bộ, hoàn thành và xác minh thành công",
+        "title": "Verify user tạo đơn giao tận nơi, luân chuyển kho nhận, gán tài xế nội bộ, hoàn thành và xác minh thành công",
+        "file": "giaonhan.spec.ts",
+        "identity": "gms-1b605804974a029669fb"
+      },
+      {
+        "key": "SSD-T7754",
+        "name": "GMS PROD - giaonhan - Verify user tạo đơn lấy tận nơi, gán tài xế nội bộ và huỷ gán tài xế thành công",
+        "title": "Verify user tạo đơn lấy tận nơi, gán tài xế nội bộ và huỷ gán tài xế thành công",
+        "file": "giaonhan.spec.ts",
+        "identity": "gms-8e3df954a8a63792c393"
+      },
+      {
+        "key": "SSD-T7755",
+        "name": "GMS PROD - giaonhan - Verify user tạo đơn giao tận nơi, luân chuyển kho nhận, gán tài xế nội bộ và huỷ gán tài xế thành công",
+        "title": "Verify user tạo đơn giao tận nơi, luân chuyển kho nhận, gán tài xế nội bộ và huỷ gán tài xế thành công",
+        "file": "giaonhan.spec.ts",
+        "identity": "gms-4b46ac441a664eedef3b"
+      },
+      {
+        "key": "SSD-T7756",
+        "name": "GMS PROD - giaonhan - Verify user tạo đơn giao tận nơi, luân chuyển kho nhận, gán tài xế nội bộ và hoãn giao hàng thành công",
+        "title": "Verify user tạo đơn giao tận nơi, luân chuyển kho nhận, gán tài xế nội bộ và hoãn giao hàng thành công",
+        "file": "giaonhan.spec.ts",
+        "identity": "gms-d7eb3807921eb8234c9f"
+      },
+      {
+        "key": "SSD-T7757",
+        "name": "GMS PROD - giaonhan - Verify user tạo đơn lấy tận nơi, gán tài xế nội bộ và hoãn lấy hàng thành công",
+        "title": "Verify user tạo đơn lấy tận nơi, gán tài xế nội bộ và hoãn lấy hàng thành công",
+        "file": "giaonhan.spec.ts",
+        "identity": "gms-59560fd161174e08c99e"
+      }
+    ]
+  },
+  {
+    "id": "GMS_LENHANG",
+    "project": "GMS",
+    "name": "GMS PROD lenhang",
+    "cycleKey": "SSD-C503",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_LENHANG",
+    "cases": [
+      {
+        "key": "SSD-T7758",
+        "name": "GMS PROD - lenhang - Verify user lên hàng với đơn giao VP CC",
+        "title": "Verify user lên hàng với đơn giao VP CC",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-9dfe2da1d2381d35ef68"
+      },
+      {
+        "key": "SSD-T7759",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn giao VP chưa cước có thu hộ thành công",
+        "title": "Verify user lên hàng đơn giao VP chưa cước có thu hộ thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-6adb5ac55e70157fa007"
+      },
+      {
+        "key": "SSD-T7760",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn giao VP CR có thu hộ thành công",
+        "title": "Verify user lên hàng đơn giao VP CR có thu hộ thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-c326a772e22740ba6208"
+      },
+      {
+        "key": "SSD-T7761",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn giao dọc đường chưa cước thành công",
+        "title": "Verify user lên hàng đơn giao dọc đường chưa cước thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-a4c6130411564b86424d"
+      },
+      {
+        "key": "SSD-T7762",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn giao dọc đường chưa cước có thu hộ thành công",
+        "title": "Verify user lên hàng đơn giao dọc đường chưa cước có thu hộ thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-0566c42621fc34fd7b6c"
+      },
+      {
+        "key": "SSD-T7763",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn dọc đường đường CR có thu hộ thành công",
+        "title": "Verify user lên hàng đơn dọc đường đường CR có thu hộ thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-a263765709990a853886"
+      },
+      {
+        "key": "SSD-T7764",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn giao tận nơi chưa cước thành công",
+        "title": "Verify user lên hàng đơn giao tận nơi chưa cước thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-013118b6539015f58675"
+      },
+      {
+        "key": "SSD-T7765",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn giao tận nơi chưa cước có thu hộ thành công",
+        "title": "Verify user lên hàng đơn giao tận nơi chưa cước có thu hộ thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-400a31829179fc3c8abd"
+      },
+      {
+        "key": "SSD-T7766",
+        "name": "GMS PROD - lenhang - Verify user lên hàng đơn giao tận nơi đường CR có thu hộ thành công",
+        "title": "Verify user lên hàng đơn giao tận nơi đường CR có thu hộ thành công",
+        "file": "lenhang.spec.ts",
+        "identity": "gms-95ceedbd3dcf12eef3b0"
+      }
+    ]
+  },
+  {
+    "id": "GMS_NHAPHANG",
+    "project": "GMS",
+    "name": "GMS PROD nhaphang",
+    "cycleKey": "SSD-C504",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_NHAPHANG",
+    "cases": [
+      {
+        "key": "SSD-T7768",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng với đơn giao VP CC thành công ở trên xe",
+        "title": "Verify user nhập hàng với đơn giao VP CC thành công ở trên xe",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-47ec583315b355fb1f07"
+      },
+      {
+        "key": "SSD-T7769",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng đơn giao VP chưa cước có thu hộ thành công ở trên xe",
+        "title": "Verify user nhập hàng đơn giao VP chưa cước có thu hộ thành công ở trên xe",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-ceecd202413412b449a2"
+      },
+      {
+        "key": "SSD-T7770",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng đơn giao VP CR có thu hộ thành công ở trên xe",
+        "title": "Verify user nhập hàng đơn giao VP CR có thu hộ thành công ở trên xe",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-65e32b2411ce77792191"
+      },
+      {
+        "key": "SSD-T7771",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng đơn giao dọc đường chưa cước thành công ở kho nhận",
+        "title": "Verify user nhập hàng đơn giao dọc đường chưa cước thành công ở kho nhận",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-c809aee640c9917cc6c2"
+      },
+      {
+        "key": "SSD-T7772",
+        "name": "GMS PROD - nhaphang - Verify user lên hàng đơn giao dọc đường chưa cước có thu hộ thành công ở kho nhận",
+        "title": "Verify user lên hàng đơn giao dọc đường chưa cước có thu hộ thành công ở kho nhận",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-17035bfb506bcbf843f9"
+      },
+      {
+        "key": "SSD-T7773",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng đơn dọc đường đường CR có thu hộ thành công ở kho nhận",
+        "title": "Verify user nhập hàng đơn dọc đường đường CR có thu hộ thành công ở kho nhận",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-83ee8697571644918aac"
+      },
+      {
+        "key": "SSD-T7774",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng đơn giao tận nơi chưa cước thành công ở trên phơi hàng",
+        "title": "Verify user nhập hàng đơn giao tận nơi chưa cước thành công ở trên phơi hàng",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-fd269a9fcd52c3a6a09a"
+      },
+      {
+        "key": "SSD-T7775",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng đơn giao tận nơi chưa cước có thu hộ thành công ở trên phơi hàng",
+        "title": "Verify user nhập hàng đơn giao tận nơi chưa cước có thu hộ thành công ở trên phơi hàng",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-f39315d3108ecc8a97a1"
+      },
+      {
+        "key": "SSD-T7776",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng đơn giao tận nơi CR có thu hộ thành công ở trên phơi hàng",
+        "title": "Verify user nhập hàng đơn giao tận nơi CR có thu hộ thành công ở trên phơi hàng",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-851d6e79c84c7a6941b1"
+      },
+      {
+        "key": "SSD-T7777",
+        "name": "GMS PROD - nhaphang - Verify user nhập hàng thất bại khi đơn hàng không nằm trên xe",
+        "title": "Verify user nhập hàng thất bại khi đơn hàng không nằm trên xe",
+        "file": "nhaphang.spec.ts",
+        "identity": "gms-33901dffd193ee2f38f1"
+      }
+    ]
+  },
+  {
+    "id": "GMS_PHIMTAT",
+    "project": "GMS",
+    "name": "GMS PROD phimtat",
+    "cycleKey": "SSD-C505",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_PHIMTAT",
+    "cases": [
+      {
+        "key": "SSD-T7778",
+        "name": "GMS PROD - phimtat - TC01 - [Đơn hàng] Nhấn phím tắt mở Form tạo đơn (Ctrl+B) và nhấn Enter để lưu đơn (Enter)",
+        "title": "TC01 - [Đơn hàng] Nhấn phím tắt mở Form tạo đơn (Ctrl+B) và nhấn Enter để lưu đơn (Enter)",
+        "file": "phimtat.spec.ts",
+        "identity": "gms-7d66e7781a72cb1f6e36"
+      },
+      {
+        "key": "SSD-T7779",
+        "name": "GMS PROD - phimtat - TC02 - [Form hàng] Nhấn phím Escape để hủy và đóng Form Tạo đơn hàng",
+        "title": "TC02 - [Form hàng] Nhấn phím Escape để hủy và đóng Form Tạo đơn hàng",
+        "file": "phimtat.spec.ts",
+        "identity": "gms-9e4845de79cdb2b23f89"
+      },
+      {
+        "key": "SSD-T7780",
+        "name": "GMS PROD - phimtat - TC03 - [Header] Nhấn phím tắt Focus vào thanh tìm kiếm và gõ từ khóa",
+        "title": "TC03 - [Header] Nhấn phím tắt Focus vào thanh tìm kiếm và gõ từ khóa",
+        "file": "phimtat.spec.ts",
+        "identity": "gms-18611e5fca15cded44ca"
+      },
+      {
+        "key": "SSD-T7781",
+        "name": "GMS PROD - phimtat - TC04 - [Header] Nhãn phím tắt (badge) hiển thị tại ô tìm kiếm và tự ẩn khi nhập dữ liệu (GOP-4399)",
+        "title": "TC04 - [Header] Nhãn phím tắt (badge) hiển thị tại ô tìm kiếm và tự ẩn khi nhập dữ liệu (GOP-4399)",
+        "file": "phimtat.spec.ts",
+        "identity": "gms-a5dd569a2796b43355b6"
+      },
+      {
+        "key": "SSD-T7782",
+        "name": "GMS PROD - phimtat - TC05 - [Danh sách đơn] Tự tạo đơn -> Chọn đơn hàng và nhấn phím U để Mở Form thông tin hàng",
+        "title": "TC05 - [Danh sách đơn] Tự tạo đơn -> Chọn đơn hàng và nhấn phím U để Mở Form thông tin hàng",
+        "file": "phimtat.spec.ts",
+        "identity": "gms-18bbd6d604cbd712410a"
+      },
+      {
+        "key": "SSD-T7783",
+        "name": "GMS PROD - phimtat - TC06 - [Danh sách đơn] Tự tạo đơn -> Chọn checkbox đơn hàng và nhấn tổ hợp phím Mở Form In hàng (Ctrl+I)",
+        "title": "TC06 - [Danh sách đơn] Tự tạo đơn -> Chọn checkbox đơn hàng và nhấn tổ hợp phím Mở Form In hàng (Ctrl+I)",
+        "file": "phimtat.spec.ts",
+        "identity": "gms-412b4945f27184b318c6"
+      },
+      {
+        "key": "SSD-T7784",
+        "name": "GMS PROD - phimtat - TC07 - [Danh sách đơn] Tự tạo đơn -> Rê chuột vào nút In đơn hàng hiển thị tooltip chứa phím tắt",
+        "title": "TC07 - [Danh sách đơn] Tự tạo đơn -> Rê chuột vào nút In đơn hàng hiển thị tooltip chứa phím tắt",
+        "file": "phimtat.spec.ts",
+        "identity": "gms-eb985df37860f71b7963"
+      }
+    ]
+  },
+  {
+    "id": "GMS_PHOIHANG",
+    "project": "GMS",
+    "name": "GMS PROD phoihang",
+    "cycleKey": "SSD-C506",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_PHOIHANG",
+    "cases": [
+      {
+        "key": "SSD-T7785",
+        "name": "GMS PROD - phoihang - User vẫn có thể lên hàng khi chuyến đã chốt phơi (toggle Lên hàng sau khi chốt phơi = ON)",
+        "title": "User vẫn có thể lên hàng khi chuyến đã chốt phơi (toggle Lên hàng sau khi chốt phơi = ON)",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-9f80e4c3638f75544659"
+      },
+      {
+        "key": "SSD-T7786",
+        "name": "GMS PROD - phoihang - User không thể lên hàng khi chuyến đã chốt phơi (toggle Lên hàng sau khi chốt phơi = OFF)",
+        "title": "User không thể lên hàng khi chuyến đã chốt phơi (toggle Lên hàng sau khi chốt phơi = OFF)",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-3fc120664e7d96e227e0"
+      },
+      {
+        "key": "SSD-T7787",
+        "name": "GMS PROD - phoihang - Verify các cột trong phơi hàng hiển thị đẩy đủ như cấu hình",
+        "title": "Verify các cột trong phơi hàng hiển thị đẩy đủ như cấu hình",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-64cf2a655d5462ffce9c"
+      },
+      {
+        "key": "SSD-T7788",
+        "name": "GMS PROD - phoihang - Verify user có thể lọc đơn CC trên phơi hàng",
+        "title": "Verify user có thể lọc đơn CC trên phơi hàng",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-156d7b518efaedf13d8b"
+      },
+      {
+        "key": "SSD-T7789",
+        "name": "GMS PROD - phoihang - Verify user có thể lọc đơn CR trên phơi hàng",
+        "title": "Verify user có thể lọc đơn CR trên phơi hàng",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-b5f57773bd89437a2e41"
+      },
+      {
+        "key": "SSD-T7790",
+        "name": "GMS PROD - phoihang - Verify user có thể lọc đơn đã nhập hàng trên phơi hàng",
+        "title": "Verify user có thể lọc đơn đã nhập hàng trên phơi hàng",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-fe78c38126fc530bfb96"
+      },
+      {
+        "key": "SSD-T7791",
+        "name": "GMS PROD - phoihang - Verify user có thể lọc đơn đã giao trên phơi hàng",
+        "title": "Verify user có thể lọc đơn đã giao trên phơi hàng",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-f0d67c0b940b06c57c93"
+      },
+      {
+        "key": "SSD-T7792",
+        "name": "GMS PROD - phoihang - Verify user có thể lọc đơn trên xe trên phơi hàng",
+        "title": "Verify user có thể lọc đơn trên xe trên phơi hàng",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-211feb5c133b27bc625f"
+      },
+      {
+        "key": "SSD-T7793",
+        "name": "GMS PROD - phoihang - Verify user chuyển phơi thành công",
+        "title": "Verify user chuyển phơi thành công",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-fcfaf5f89488de03121d"
+      },
+      {
+        "key": "SSD-T7794",
+        "name": "GMS PROD - phoihang - Verify user có thể xuống hàng thành công ở trên phơi",
+        "title": "Verify user có thể xuống hàng thành công ở trên phơi",
+        "file": "phoihang.spec.ts",
+        "identity": "gms-823126a3d26e62df2c2b"
+      }
+    ]
+  },
+  {
+    "id": "GMS_TAODON",
+    "project": "GMS",
+    "name": "GMS PROD taodon",
+    "cycleKey": "SSD-C507",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_TAODON",
+    "cases": [
+      {
+        "key": "SSD-T7795",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao VP chưa cước thành công",
+        "title": "Verify user tạo đơn giao VP chưa cước thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-bffc3fe9fb71dde05d76"
+      },
+      {
+        "key": "SSD-T7796",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao VP chưa cước có thu hộ thành công",
+        "title": "Verify user tạo đơn giao VP chưa cước có thu hộ thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-b88006bafdf3bb2f960b"
+      },
+      {
+        "key": "SSD-T7797",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao VP CR có thu hộ thành công",
+        "title": "Verify user tạo đơn giao VP CR có thu hộ thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-084d7166cea433959f61"
+      },
+      {
+        "key": "SSD-T7798",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao dọc đường chưa cước thành công",
+        "title": "Verify user tạo đơn giao dọc đường chưa cước thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-9613d44713dc75383d06"
+      },
+      {
+        "key": "SSD-T7799",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao dọc đường chưa cước có thu hộ thành công",
+        "title": "Verify user tạo đơn giao dọc đường chưa cước có thu hộ thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-193814f268030f88b5b6"
+      },
+      {
+        "key": "SSD-T7800",
+        "name": "GMS PROD - taodon - Verify user tạo đơn dọc đường đường CR có thu hộ thành công",
+        "title": "Verify user tạo đơn dọc đường đường CR có thu hộ thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-407e8ef867a2298a3cf8"
+      },
+      {
+        "key": "SSD-T7801",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao tận nơi chưa cước thành công",
+        "title": "Verify user tạo đơn giao tận nơi chưa cước thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-81b1e71f91b17b854950"
+      },
+      {
+        "key": "SSD-T7802",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao tận nơi chưa cước có thu hộ thành công",
+        "title": "Verify user tạo đơn giao tận nơi chưa cước có thu hộ thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-086aac18acc8b2e57ca3"
+      },
+      {
+        "key": "SSD-T7803",
+        "name": "GMS PROD - taodon - Verify user tạo đơn giao tận nơi đường CR có thu hộ thành công",
+        "title": "Verify user tạo đơn giao tận nơi đường CR có thu hộ thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-fde4848ef7129c3a775a"
+      },
+      {
+        "key": "SSD-T7804",
+        "name": "GMS PROD - taodon - Verify user tạo đơn với nhiều kiện hàng thành công",
+        "title": "Verify user tạo đơn với nhiều kiện hàng thành công",
+        "file": "taodon.spec.ts",
+        "identity": "gms-326b3d36819cb8f1e284"
+      }
+    ]
+  },
+  {
+    "id": "GMS_TAOVATHUHOIYEUCAU",
+    "project": "GMS",
+    "name": "GMS PROD taovathuhoiyeucau",
+    "cycleKey": "SSD-C508",
+    "caseDirectory": "tests/gms",
+    "appUrlEnv": "GMS_PROD_URL",
+    "ciUrlEnv": "GMS_CI_APP_URL",
+    "executionEnvironment": "prod",
+    "stateNamespace": "GMS_PROD_TAOVATHUHOIYEUCAU",
+    "cases": [
+      {
+        "key": "SSD-T7805",
+        "name": "GMS PROD - taovathuhoiyeucau - Hiển thị action Thu hồi yêu cầu cho request do chính user tạo",
+        "title": "Hiển thị action Thu hồi yêu cầu cho request do chính user tạo",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-cfc6f229abbc29aacdbb"
+      },
+      {
+        "key": "SSD-T7806",
+        "name": "GMS PROD - taovathuhoiyeucau - Thu hồi yêu cầu thành công, request biến mất khỏi danh sách yêu cầu",
+        "title": "Thu hồi yêu cầu thành công, request biến mất khỏi danh sách yêu cầu",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-c01ecd6b38dde1622c8e"
+      },
+      {
+        "key": "SSD-T7807",
+        "name": "GMS PROD - taovathuhoiyeucau - Kiểm tra lịch sử đơn hàng sau khi thu hồi yêu cầu",
+        "title": "Kiểm tra lịch sử đơn hàng sau khi thu hồi yêu cầu",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-4d1168e9f507cd005c01"
+      },
+      {
+        "key": "SSD-T7808",
+        "name": "GMS PROD - taovathuhoiyeucau - Tạo và thu hồi yêu cầu Sửa cước thành công",
+        "title": "Tạo và thu hồi yêu cầu Sửa cước thành công",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-23c26abc533cf7f00762"
+      },
+      {
+        "key": "SSD-T7809",
+        "name": "GMS PROD - taovathuhoiyeucau - Đơn giao tận nơi: Tạo và thu hồi yêu cầu Hủy giao thành công",
+        "title": "Đơn giao tận nơi: Tạo và thu hồi yêu cầu Hủy giao thành công",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-cf70f07a3087b671dbc4"
+      },
+      {
+        "key": "SSD-T7810",
+        "name": "GMS PROD - taovathuhoiyeucau - Đơn giao tận nơi: Tạo và thu hồi yêu cầu Sửa địa chỉ giao thành công",
+        "title": "Đơn giao tận nơi: Tạo và thu hồi yêu cầu Sửa địa chỉ giao thành công",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-58d59c067d58165e2ace"
+      },
+      {
+        "key": "SSD-T7811",
+        "name": "GMS PROD - taovathuhoiyeucau - Đơn lấy tận nơi: Tạo và thu hồi yêu cầu Hủy lấy thành công",
+        "title": "Đơn lấy tận nơi: Tạo và thu hồi yêu cầu Hủy lấy thành công",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-7592ec5bcf572d195eb8"
+      },
+      {
+        "key": "SSD-T7812",
+        "name": "GMS PROD - taovathuhoiyeucau - Đơn lấy tận nơi: Tạo và thu hồi yêu cầu Sửa địa chỉ lấy thành công",
+        "title": "Đơn lấy tận nơi: Tạo và thu hồi yêu cầu Sửa địa chỉ lấy thành công",
+        "file": "taovathuhoiyeucau.spec.ts",
+        "identity": "gms-7e04f001182e34389c0e"
+      }
+    ]
+  }
+]

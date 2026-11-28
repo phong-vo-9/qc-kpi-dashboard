@@ -128,35 +128,66 @@ CREATE TABLE IF NOT EXISTS issues (
   created_at TEXT,
   updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS gms_cycle_snapshots (
+  cycle_key TEXT PRIMARY KEY,
+  suite_id TEXT,
+  pass_count INTEGER DEFAULT 0,
+  fail_count INTEGER DEFAULT 0,
+  not_executed_count INTEGER DEFAULT 0,
+  total_cases INTEGER DEFAULT 0,
+  pipeline_id INTEGER,
+  git_sha TEXT,
+  latest_run_at TEXT,
+  latest_run_tc_count INTEGER DEFAULT 0,
+  status_note TEXT,
+  cases_json TEXT DEFAULT '[]',
+  saved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS gms_run_queue (
+  run_id TEXT PRIMARY KEY,
+  cycle_key TEXT NOT NULL,
+  suite_id TEXT NOT NULL,
+  suite_name TEXT,
+  case_key TEXT DEFAULT 'ALL',
+  tc_count INTEGER DEFAULT 0,
+  pipeline_id INTEGER,
+  job_id INTEGER,
+  git_sha TEXT,
+  status TEXT DEFAULT 'queued',
+  warning_msg TEXT,
+  synced INTEGER DEFAULT 0,
+  created_at TEXT,
+  updated_at TEXT
+);
 `)
 
-try { db.exec('ALTER TABLE tasks ADD COLUMN sprint TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN type TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN enddate TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN reporter TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN linkedTask TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN storyPoints REAL;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN environment TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN sprint TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN type TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN enddate TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN reporter TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN linkedTask TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN storyPoints REAL;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN environment TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN epic TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN epicName TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE tasks ADD COLUMN severity TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epic TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epicName TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE bug_backlog ADD COLUMN severity TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_first_response_detail TEXT;'); } catch (e) {}
-try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_resolution_detail TEXT;'); } catch (e) {}
-try { db.exec("ALTER TABLE issues ADD COLUMN images TEXT DEFAULT '[]';"); } catch (e) {}
+try { db.exec('ALTER TABLE tasks ADD COLUMN sprint TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN type TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN enddate TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN reporter TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN linkedTask TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN storyPoints REAL;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN environment TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN sprint TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN type TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN enddate TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN reporter TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN linkedTask TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN storyPoints REAL;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN environment TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN planSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN loggedSeconds REAL DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN epic TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN epicName TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE tasks ADD COLUMN severity TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epic TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN epicName TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE bug_backlog ADD COLUMN severity TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_first_response_detail TEXT;'); } catch (e) { }
+try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_resolution_detail TEXT;'); } catch (e) { }
+try { db.exec("ALTER TABLE issues ADD COLUMN images TEXT DEFAULT '[]';"); } catch (e) { }
 
 const ISSUE_COLUMNS = 'key,summary,status,priority,assignee,assignedQC,qcWeight,storyPoints,environment,labels,project,component,created,updated,duedate,bugCount,sprint,type,enddate,reporter,linkedTask,planSeconds,loggedSeconds,epic,epicName,severity'
 const ISSUE_VALUES = '@key,@summary,@status,@priority,@assignee,@assignedQC,@qcWeight,@storyPoints,@environment,@labels,@project,@component,@created,@updated,@duedate,@bugCount,@sprint,@type,@enddate,@reporter,@linkedTask,@planSeconds,@loggedSeconds,@epic,@epicName,@severity'
@@ -1038,6 +1069,135 @@ try {
   }
 } catch (e) {
   console.error('Lỗi khởi tạo mẫu Issues:', e.message)
+}
+
+export function saveGmsCycleSnapshot(snapshot) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO gms_cycle_snapshots (
+      cycle_key, suite_id, pass_count, fail_count, not_executed_count, total_cases,
+      pipeline_id, git_sha, latest_run_at, latest_run_tc_count, status_note, cases_json, saved_at
+    ) VALUES (
+      @cycle_key, @suite_id, @pass_count, @fail_count, @not_executed_count, @total_cases,
+      @pipeline_id, @git_sha, @latest_run_at, @latest_run_tc_count, @status_note, @cases_json, @saved_at
+    )
+    ON CONFLICT(cycle_key) DO UPDATE SET
+      suite_id = @suite_id,
+      pass_count = @pass_count,
+      fail_count = @fail_count,
+      not_executed_count = @not_executed_count,
+      total_cases = @total_cases,
+      pipeline_id = @pipeline_id,
+      git_sha = @git_sha,
+      latest_run_at = @latest_run_at,
+      latest_run_tc_count = @latest_run_tc_count,
+      status_note = @status_note,
+      cases_json = @cases_json,
+      saved_at = @saved_at
+  `).run({
+    cycle_key: snapshot.cycleKey,
+    suite_id: snapshot.suiteId || '',
+    pass_count: Number(snapshot.passCount) || 0,
+    fail_count: Number(snapshot.failCount) || 0,
+    not_executed_count: Number(snapshot.notExecutedCount) || 0,
+    total_cases: Number(snapshot.totalCases) || 0,
+    pipeline_id: snapshot.pipelineId ? Number(snapshot.pipelineId) : null,
+    git_sha: snapshot.gitSha || '',
+    latest_run_at: snapshot.latestRunAt || null,
+    latest_run_tc_count: Number(snapshot.latestRunTcCount) || 0,
+    status_note: snapshot.statusNote || '',
+    cases_json: typeof snapshot.cases === 'string' ? snapshot.cases : JSON.stringify(snapshot.cases || []),
+    saved_at: snapshot.savedAt || now,
+  })
+}
+
+export function getGmsCycleSnapshots() {
+  const rows = db.prepare('SELECT * FROM gms_cycle_snapshots ORDER BY cycle_key ASC').all()
+  const map = {}
+  for (const r of rows) {
+    let cases = []
+    try {
+      cases = r.cases_json ? JSON.parse(r.cases_json) : []
+    } catch {
+      cases = []
+    }
+    map[r.cycle_key] = {
+      cycleKey: r.cycle_key,
+      suiteId: r.suite_id,
+      passCount: r.pass_count,
+      failCount: r.fail_count,
+      notExecutedCount: r.not_executed_count,
+      totalCases: r.total_cases,
+      pipelineId: r.pipeline_id,
+      gitSha: r.git_sha,
+      latestRunAt: r.latest_run_at,
+      latestRunTcCount: r.latest_run_tc_count,
+      statusNote: r.status_note,
+      cases,
+      savedAt: r.saved_at,
+    }
+  }
+  return map
+}
+
+export function saveGmsQueueItem(item) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO gms_run_queue (
+      run_id, cycle_key, suite_id, suite_name, case_key, tc_count,
+      pipeline_id, job_id, git_sha, status, warning_msg, synced, created_at, updated_at
+    ) VALUES (
+      @run_id, @cycle_key, @suite_id, @suite_name, @case_key, @tc_count,
+      @pipeline_id, @job_id, @git_sha, @status, @warning_msg, @synced, @created_at, @updated_at
+    )
+    ON CONFLICT(run_id) DO UPDATE SET
+      pipeline_id = @pipeline_id,
+      job_id = @job_id,
+      git_sha = @git_sha,
+      status = @status,
+      warning_msg = @warning_msg,
+      synced = @synced,
+      updated_at = @updated_at
+  `).run({
+    run_id: item.runId,
+    cycle_key: item.cycleKey,
+    suite_id: item.suiteId,
+    suite_name: item.suiteName || '',
+    case_key: item.caseKey || 'ALL',
+    tc_count: Number(item.tcCount) || 1,
+    pipeline_id: item.pipelineId ? Number(item.pipelineId) : null,
+    job_id: item.jobId ? Number(item.jobId) : null,
+    git_sha: item.gitSha || '',
+    status: item.status || 'queued',
+    warning_msg: item.warningMsg || '',
+    synced: item.synced ? 1 : 0,
+    created_at: item.createdAt || now,
+    updated_at: now,
+  })
+}
+
+export function getGmsQueueItems() {
+  const rows = db.prepare('SELECT * FROM gms_run_queue ORDER BY created_at ASC').all()
+  return rows.map((r) => ({
+    runId: r.run_id,
+    cycleKey: r.cycle_key,
+    suiteId: r.suite_id,
+    suiteName: r.suite_name,
+    caseKey: r.case_key,
+    tcCount: r.tc_count,
+    pipelineId: r.pipeline_id,
+    jobId: r.job_id,
+    gitSha: r.git_sha,
+    status: r.status,
+    warningMsg: r.warning_msg,
+    synced: Boolean(r.synced),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }))
+}
+
+export function deleteGmsQueueItem(runId) {
+  return db.prepare('DELETE FROM gms_run_queue WHERE run_id = ?').run(runId)
 }
 
 export default db
