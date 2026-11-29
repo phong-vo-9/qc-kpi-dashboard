@@ -142,6 +142,52 @@ function resolveRegressionMeta(suite) {
   }
 }
 
+export function getGmsRegressionLocks() {
+  try {
+    const raw = getMeta('gms_regression_locks')
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+export function setGmsRegressionLock(cycleKey, locked, reason = '') {
+  const suite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
+  if (!suite) {
+    throw new Error(`Không tìm thấy Regression suite ${cycleKey}`)
+  }
+  const locks = getGmsRegressionLocks()
+  const trimmedReason = String(reason || '').trim()
+  locks[cycleKey] = {
+    locked: Boolean(locked),
+    reason: Boolean(locked)
+      ? trimmedReason || suite.blockedReason || 'Đã tạm khóa thủ công (không tính vào báo cáo).'
+      : '',
+    updatedAt: new Date().toISOString(),
+  }
+  setMeta('gms_regression_locks', JSON.stringify(locks))
+  return locks[cycleKey]
+}
+
+function resolveEffectiveRegressionLock(suite, locksMap = null) {
+  const locks = locksMap || getGmsRegressionLocks()
+  const override = locks[suite.cycleKey]
+  if (override && typeof override.locked === 'boolean') {
+    return {
+      isLocked: override.locked,
+      reason: override.locked
+        ? override.reason || suite.blockedReason || 'Đã tạm khóa thủ công (không tính vào báo cáo).'
+        : null,
+    }
+  }
+  if (suite.blockedReason) {
+    return { isLocked: true, reason: suite.blockedReason }
+  }
+  return { isLocked: false, reason: null }
+}
+
 function resolveGmsModule(productKbPath = '') {
   const m = String(productKbPath || '').match(/modules\/([^/]+)/i)
   if (!m) {
@@ -487,9 +533,11 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
     latestRunHadFail = sameRunCases.some((c) => c.status === 'Fail')
   }
 
+  const effectiveLock = !isTask ? resolveEffectiveRegressionLock(suite) : { isLocked: false, reason: null }
+
   let statusNote = ''
-  if (suite.blockedReason) {
-    statusNote = suite.blockedReason
+  if (effectiveLock.isLocked) {
+    statusNote = effectiveLock.reason
   } else if (failCount > 0 || latestRunHadFail) {
     statusNote = 'Lượt chạy lỗi'
   } else if (blockedCount > 0) {
@@ -505,7 +553,7 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
     if (glPipeline.sha) latestGitSha = glPipeline.sha
     if (glPipeline.createdAt) latestRunAt = glPipeline.createdAt
     latestRunTcCount = glPipeline.caseKey === 'ALL' ? mappedCases.length : 1
-    if (!suite.blockedReason) {
+    if (!effectiveLock.isLocked) {
       if (glPipeline.status === 'failed') {
         statusNote = 'Lượt chạy lỗi'
       } else if (glPipeline.status === 'canceled' || glPipeline.status === 'manual') {
@@ -537,11 +585,13 @@ export async function syncGmsCycle(cycleKey, gitlabPipelinesMap = null) {
 
   saveGmsCycleSnapshot(snapshot)
 
-  // Tự động lưu lịch sử chạy vào gms_run_history nếu có kết quả thực thi mới
-  try {
-    recordSnapshotToHistory(suite, snapshot, isTask, 'sync_detected')
-  } catch (e) {
-    console.error(`Lỗi lưu lịch sử chạy ${suite.cycleKey}:`, e.message)
+  // Tự động lưu lịch sử chạy vào gms_run_history nếu không bị tạm khóa và có kết quả thực thi mới
+  if (!effectiveLock.isLocked) {
+    try {
+      recordSnapshotToHistory(suite, snapshot, isTask, 'sync_detected')
+    } catch (e) {
+      console.error(`Lỗi lưu lịch sử chạy ${suite.cycleKey}:`, e.message)
+    }
   }
 
   return snapshot
@@ -717,8 +767,11 @@ export async function enqueueGmsRun({ cycleKey, caseKey = 'ALL' }) {
       `Cycle ${cycleKey} chưa được port script CI PROD lên vxr-playwright (sẽ mở khóa ở Phase 2).`
     )
   }
-  if (suite.blockedReason) {
-    throw new Error(`Cycle ${cycleKey} đang tạm khóa: ${suite.blockedReason}`)
+  if (regressionSuite) {
+    const lock = resolveEffectiveRegressionLock(regressionSuite)
+    if (lock.isLocked) {
+      throw new Error(`Cycle ${cycleKey} đang tạm khóa: ${lock.reason}`)
+    }
   }
 
   const snapForTask = taskSuite ? getGmsCycleSnapshots()[cycleKey] : null
@@ -1048,9 +1101,12 @@ export function buildGmsAutomationState() {
     .slice(-20)
     .reverse()
 
+  const regressionLocks = getGmsRegressionLocks()
+
   const cycles = GMS_SUITES.map((suite) => {
     const snap = snapshots[suite.cycleKey] || null
     const queueItem = activeQueue.find((q) => q.cycleKey === suite.cycleKey) || null
+    const lock = resolveEffectiveRegressionLock(suite, regressionLocks)
 
     const passCount = snap ? snap.passCount : 0
     const failCount = snap ? snap.failCount : 0
@@ -1058,8 +1114,8 @@ export function buildGmsAutomationState() {
     const notExecutedCount = snap ? snap.notExecutedCount : totalCases
 
     let statusNote = snap?.statusNote || ''
-    if (suite.blockedReason) {
-      statusNote = suite.blockedReason
+    if (lock.isLocked) {
+      statusNote = lock.reason
     } else if (queueItem?.status === 'needs_check') {
       statusNote = 'Cần kiểm tra'
     } else if (queueItem?.status === 'running') {
@@ -1114,7 +1170,8 @@ export function buildGmsAutomationState() {
       cycleKey: suite.cycleKey,
       caseDirectory: suite.caseDirectory,
       executionEnvironment: suite.executionEnvironment,
-      blockedReason: suite.blockedReason || null,
+      isLocked: lock.isLocked,
+      blockedReason: lock.isLocked ? lock.reason : null,
       jiraCycleUrl: `${jiraEnv.url}/secure/Tests.jspa#/testPlayer/${suite.cycleKey}`,
       passCount,
       failCount,
@@ -1137,12 +1194,15 @@ export function buildGmsAutomationState() {
     }
   })
 
+  // Chỉ tính KPI tổng hợp trên các suite đang hoạt động (loại trừ các suite tạm khóa)
+  const activeRegressionCycles = cycles.filter((c) => !c.isLocked)
   const totalCycles = cycles.length
-  const totalCases = cycles.reduce((sum, c) => sum + c.totalCases, 0)
-  const totalPass = cycles.reduce((sum, c) => sum + c.passCount, 0)
-  const totalFail = cycles.reduce((sum, c) => sum + c.failCount, 0)
-  const totalNotExecuted = cycles.reduce((sum, c) => sum + c.notExecutedCount, 0)
-  const totalBlockedSuites = cycles.filter((c) => Boolean(c.blockedReason)).length
+  const activeCycles = activeRegressionCycles.length
+  const totalCases = activeRegressionCycles.reduce((sum, c) => sum + c.totalCases, 0)
+  const totalPass = activeRegressionCycles.reduce((sum, c) => sum + c.passCount, 0)
+  const totalFail = activeRegressionCycles.reduce((sum, c) => sum + c.failCount, 0)
+  const totalNotExecuted = activeRegressionCycles.reduce((sum, c) => sum + c.notExecutedCount, 0)
+  const totalBlockedSuites = cycles.filter((c) => c.isLocked).length
 
   const regModuleMap = new Map()
   for (const c of cycles) {
@@ -1286,6 +1346,7 @@ export function buildGmsAutomationState() {
   return {
     summary: {
       totalCycles,
+      activeCycles,
       totalCases,
       totalPass,
       totalFail,
@@ -1404,6 +1465,7 @@ function recordSnapshotToHistory(suite, snap, isTask, triggerSource = 'sync_dete
 export function saveManualReportSnapshot({ category = 'regression', cycleKey = '', note = '' } = {}) {
   const isTask = category === 'task'
   const suites = isTask ? GMS_TASK_CYCLES : GMS_SUITES
+  const locksMap = !isTask ? getGmsRegressionLocks() : {}
   const targetSuites = cycleKey
     ? suites.filter((s) => s.cycleKey === cycleKey)
     : suites
@@ -1411,11 +1473,12 @@ export function saveManualReportSnapshot({ category = 'regression', cycleKey = '
 
   let savedCount = 0
   for (const suite of targetSuites) {
+    // Không lưu vào báo cáo nếu Regression suite đang tạm khóa
+    if (!isTask && resolveEffectiveRegressionLock(suite, locksMap).isLocked) {
+      continue
+    }
     const snap = snapshots[suite.cycleKey]
     if (!snap) continue
-    // Skip suites that have 0 executed cases and are blocked
-    const executed = (snap.passCount || 0) + (snap.failCount || 0) + (snap.blockedCount || 0)
-    if (executed === 0 && suite.blockedReason) continue
 
     const entry = buildHistoryEntryFromSnapshot(
       suite,
@@ -1425,7 +1488,6 @@ export function saveManualReportSnapshot({ category = 'regression', cycleKey = '
       String(note || '').trim()
     )
     if (entry) {
-      // For manual snapshot, record timestamp as now so it appears at the top of the report
       entry.runAt = new Date().toISOString()
       recordGmsRunHistory(entry)
       savedCount += 1
@@ -1454,9 +1516,30 @@ export function getGmsStabilityReport({ category = 'regression', days = 30, cycl
   const isTask = safeCat === 'task'
   const suites = isTask ? GMS_TASK_CYCLES : GMS_SUITES
 
-  // Ensure existing snapshots that have never been recorded yet are seeded once into history
+  // Xác định danh sách các Regression suite đang tạm khóa để loại trừ khỏi báo cáo
+  const locksMap = !isTask ? getGmsRegressionLocks() : {}
+  const lockedKeys = new Set()
+  const excludedLockedSuites = []
+  if (!isTask) {
+    for (const suite of suites) {
+      const lock = resolveEffectiveRegressionLock(suite, locksMap)
+      if (lock.isLocked) {
+        lockedKeys.add(suite.cycleKey)
+        const regMeta = resolveRegressionMeta(suite)
+        excludedLockedSuites.push({
+          cycleKey: suite.cycleKey,
+          displayName: regMeta.displayName,
+          moduleLabel: regMeta.moduleLabel,
+          reason: lock.reason,
+        })
+      }
+    }
+  }
+
+  // Ensure existing unlocked snapshots that have never been recorded yet are seeded once into history
   const snapshots = getGmsCycleSnapshots()
   for (const suite of suites) {
+    if (lockedKeys.has(suite.cycleKey)) continue
     const snap = snapshots[suite.cycleKey]
     if (snap) {
       try {
@@ -1465,7 +1548,8 @@ export function getGmsStabilityReport({ category = 'regression', days = 30, cycl
     }
   }
 
-  const history = getGmsRunHistory({ category: safeCat, cycleKey, days, limit: 500 })
+  const rawHistory = getGmsRunHistory({ category: safeCat, cycleKey, days, limit: 500 })
+  const history = lockedKeys.size > 0 ? rawHistory.filter((h) => !lockedKeys.has(h.cycleKey)) : rawHistory
 
   const totalRuns = history.length
   const stableRuns = history.filter(
@@ -1627,21 +1711,24 @@ export function getGmsStabilityReport({ category = 'regression', days = 30, cycl
     .sort((a, b) => b.failOccurrences - a.failOccurrences || b.blockedOccurrences - a.blockedOccurrences)
     .slice(0, 20)
 
-  const cycleOptions = suites.map((s) => {
-    const regMeta = !isTask ? resolveRegressionMeta(s) : null
-    return {
-      cycleKey: s.cycleKey,
-      label: isTask
-        ? `${(s.taskKeys && s.taskKeys[0]) || s.cycleKey} — ${s.name}`
-        : `${s.cycleKey} — ${regMeta?.displayName || s.name}`,
-      moduleLabel: isTask ? resolveGmsModule(s.productKbPath).moduleLabel : regMeta?.moduleLabel || 'Khác',
-    }
-  })
+  const cycleOptions = suites
+    .filter((s) => !lockedKeys.has(s.cycleKey))
+    .map((s) => {
+      const regMeta = !isTask ? resolveRegressionMeta(s) : null
+      return {
+        cycleKey: s.cycleKey,
+        label: isTask
+          ? `${(s.taskKeys && s.taskKeys[0]) || s.cycleKey} — ${s.name}`
+          : `${s.cycleKey} — ${regMeta?.displayName || s.name}`,
+        moduleLabel: isTask ? resolveGmsModule(s.productKbPath).moduleLabel : regMeta?.moduleLabel || 'Khác',
+      }
+    })
 
   return {
     category: safeCat,
     days: Number(days) || 0,
     cycleKey: cycleKey || 'all',
+    excludedLockedSuites,
     overview: {
       totalRuns,
       stableRuns,

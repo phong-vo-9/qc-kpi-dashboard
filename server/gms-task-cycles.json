@@ -1,5 +1,31 @@
 [
   {
+    "id": "GMS_TASK_C1363",
+    "category": "task",
+    "project": "GMS",
+    "cycleKey": "GMS-C1363",
+    "name": "Thống kê khách hàng theo SĐT (header search GMS & BMS)",
+    "taskKeys": ["GOP-4585"],
+    "executionEnvironment": "prod",
+    "productKbPath": "docs/by-team/qc/output/VI.gms/modules/05.tim-kiem-don-hang",
+    "ciSuiteId": "GMS_TASK_C1363",
+    "specFile": "tests/gms-tasks/gms-c1363-thong-ke-khach-hang-sdt.spec.ts",
+    "cases": []
+  },
+  {
+    "id": "GMS_TASK_C1362",
+    "category": "task",
+    "project": "GMS",
+    "cycleKey": "GMS-C1362",
+    "name": "Lọc trạng thái đơn khi tìm kiếm (GMS & BMS)",
+    "taskKeys": ["GOP-4584"],
+    "executionEnvironment": "prod",
+    "productKbPath": "docs/by-team/qc/output/VI.gms/modules/05.tim-kiem-don-hang",
+    "ciSuiteId": "GMS_TASK_C1362",
+    "specFile": "tests/gms-tasks/gms-c1362-loc-trang-thai-don-tim-kiem.spec.ts",
+    "cases": []
+  },
+  {
     "id": "GMS_TASK_C1337",
     "category": "task",
     "project": "GMS",
