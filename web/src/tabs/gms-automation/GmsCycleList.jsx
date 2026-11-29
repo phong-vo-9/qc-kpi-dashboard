@@ -22,8 +22,10 @@ export default function GmsCycleList({
   onExpandAll,
   onCollapseAll,
   syncingCycleKey = null,
+  lockingCycleKey = null,
   enqueuingKey = null,
   onSyncCycle,
+  onToggleLock,
   onEnqueueCycle,
   onEnqueueCase,
   onOpenVideo,
@@ -293,9 +295,11 @@ export default function GmsCycleList({
               showModuleBadge
               isExpanded={Boolean(expandedCycles[cycle.cycleKey])}
               isSyncing={syncingCycleKey === cycle.cycleKey}
+              isLocking={lockingCycleKey === cycle.cycleKey}
               enqueuingKey={enqueuingKey}
               onToggleExpand={onToggleExpand}
               onSyncCycle={onSyncCycle}
+              onToggleLock={onToggleLock}
               onEnqueueCycle={onEnqueueCycle}
               onEnqueueCase={onEnqueueCase}
               onOpenVideo={onOpenVideo}
@@ -308,9 +312,11 @@ export default function GmsCycleList({
         <div className="space-y-4">
           {groups.map((group) => {
             const isGroupCollapsed = Boolean(collapsedGroups[group.id])
-            const gCases = group.items.reduce((s, c) => s + (c.totalCases || 0), 0)
-            const gPass = group.items.reduce((s, c) => s + (c.passCount || 0), 0)
-            const gFail = group.items.reduce((s, c) => s + (c.failCount || 0), 0)
+            const activeItems = group.items.filter((c) => !c.isLocked && !c.blockedReason)
+            const lockedCount = group.items.length - activeItems.length
+            const gCases = activeItems.reduce((s, c) => s + (c.totalCases || 0), 0)
+            const gPass = activeItems.reduce((s, c) => s + (c.passCount || 0), 0)
+            const gFail = activeItems.reduce((s, c) => s + (c.failCount || 0), 0)
             const gPassPct = gCases > 0 ? (gPass / gCases) * 100 : 0
             const gFailPct = gCases > 0 ? (gFail / gCases) * 100 : 0
 
@@ -338,18 +344,29 @@ export default function GmsCycleList({
                     <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white dark:bg-neutral-800 text-gray-600 dark:text-gray-300 border border-gray-200/80 dark:border-neutral-700 tabular-nums shrink-0">
                       {group.items.length} suite
                     </span>
+                    {lockedCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60 tabular-nums shrink-0">
+                        {lockedCount} tạm khóa
+                      </span>
+                    )}
                   </div>
 
-                  {/* Mini Module KPI */}
+                  {/* Mini Module KPI (only active suites) */}
                   <div className="flex items-center gap-3 pl-9 sm:pl-0 shrink-0 tabular-nums">
                     <div className="flex items-center gap-2 text-xs font-medium">
-                      <span className="text-emerald-700 dark:text-emerald-400">
-                        {gPass}/{gCases} Pass
-                      </span>
-                      {gFail > 0 && (
-                        <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300">
-                          {gFail} Fail
-                        </span>
+                      {activeItems.length === 0 ? (
+                        <span className="text-amber-600 dark:text-amber-400">Tất cả đang tạm khóa</span>
+                      ) : (
+                        <>
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            {gPass}/{gCases} Pass
+                          </span>
+                          {gFail > 0 && (
+                            <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300">
+                              {gFail} Fail
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -373,9 +390,11 @@ export default function GmsCycleList({
                         showModuleBadge={false}
                         isExpanded={Boolean(expandedCycles[cycle.cycleKey])}
                         isSyncing={syncingCycleKey === cycle.cycleKey}
+                        isLocking={lockingCycleKey === cycle.cycleKey}
                         enqueuingKey={enqueuingKey}
                         onToggleExpand={onToggleExpand}
                         onSyncCycle={onSyncCycle}
+                        onToggleLock={onToggleLock}
                         onEnqueueCycle={onEnqueueCycle}
                         onEnqueueCase={onEnqueueCase}
                         onOpenVideo={onOpenVideo}

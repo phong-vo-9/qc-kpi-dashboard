@@ -23,6 +23,7 @@ import {
   getGmsStabilityReport,
   saveManualReportSnapshot,
   removeGmsReportEntry,
+  setGmsRegressionLock,
 } from './gms-automation.js'
 
 const app = express()
@@ -1910,6 +1911,18 @@ app.delete('/api/gms-automation/reports/:id', (req, res) => {
     res.json({ ok: true })
   } catch (e) {
     res.status(500).json({ error: e.message })
+  }
+})
+
+// Tạm khóa / Mở khóa 1 Regression suite (suite tạm khóa không tính vào KPI & báo cáo)
+app.post('/api/gms-automation/lock', (req, res) => {
+  try {
+    const { cycleKey, locked, reason = '' } = req.body || {}
+    if (!cycleKey) return res.status(400).json({ error: 'Thiếu mã cycleKey' })
+    setGmsRegressionLock(cycleKey, Boolean(locked), reason)
+    res.json(buildGmsAutomationState())
+  } catch (e) {
+    res.status(400).json({ error: e.message })
   }
 })
 

@@ -112,6 +112,7 @@
     "ciUrlEnv": "GMS_CI_APP_URL",
     "executionEnvironment": "prod",
     "stateNamespace": "GMS_PROD_CHUYENHOAN",
+    "blockedReason": "Tạm khóa: luồng Chuyển hoàn cũ (không tính vào báo cáo).",
     "cases": [
       {
         "key": "SSD-T7704",
@@ -229,6 +230,7 @@
     "ciUrlEnv": "GMS_CI_APP_URL",
     "executionEnvironment": "prod",
     "stateNamespace": "GMS_PROD_CHUYENKHO",
+    "blockedReason": "Tạm khóa: luồng Chuyển kho cũ (không tính vào báo cáo).",
     "cases": [
       {
         "key": "SSD-T7717",
@@ -741,6 +743,7 @@
     "ciUrlEnv": "GMS_CI_APP_URL",
     "executionEnvironment": "prod",
     "stateNamespace": "GMS_PROD_PHIMTAT",
+    "blockedReason": "Tạm khóa: tính năng Phím tắt (không tính vào báo cáo).",
     "cases": [
       {
         "key": "SSD-T7778",

@@ -14,6 +14,7 @@ export default function GmsRegressionSummaryCards({
   onSelectStatusFilter,
 }) {
   const totalCycles = summary.totalCycles || 0
+  const activeCycles = summary.activeCycles ?? Math.max(0, totalCycles - (summary.totalBlockedSuites || 0))
   const totalCases = summary.totalCases || 0
   const totalPass = summary.totalPass || 0
   const totalFail = summary.totalFail || 0
@@ -49,15 +50,16 @@ export default function GmsRegressionSummaryCards({
         </div>
         <div className="flex items-baseline gap-2 tabular-nums">
           <span className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-            {totalCycles}
+            {activeCycles}
+            <span className="text-sm font-medium text-gray-400">/{totalCycles}</span>
           </span>
           <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-            suite · {totalCases} TC
+            hoạt động · {totalCases} TC
           </span>
         </div>
         <div className="mt-2 flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
           <FolderKanban size={12} className="text-gray-400" />
-          <span>Chia theo {moduleCount} module GMS cốt lõi</span>
+          <span>{moduleCount} module GMS · không tính suite tạm khóa</span>
         </div>
       </button>
 

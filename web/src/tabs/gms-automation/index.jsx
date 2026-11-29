@@ -28,6 +28,7 @@ export default function GmsAutomationTab() {
   const [lastWorkTab, setLastWorkTab] = useState('regression') // 'regression' | 'task'
   const [syncingAll, setSyncingAll] = useState(false)
   const [syncingCycleKey, setSyncingCycleKey] = useState(null)
+  const [lockingCycleKey, setLockingCycleKey] = useState(null)
   const [enqueuingKey, setEnqueuingKey] = useState(null)
   const [busyRunId, setBusyRunId] = useState(null)
   const autoSyncedTasksRef = useRef(false)
@@ -148,6 +149,37 @@ export default function GmsAutomationTab() {
       showToast(`Lỗi đồng bộ ${cycleKey}: ${e.message}`, 'error')
     } finally {
       setSyncingCycleKey(null)
+    }
+  }
+
+  // Toggle lock / unlock for a Regression suite
+  const handleToggleLock = async (cycle) => {
+    const nextLocked = !Boolean(cycle.isLocked || cycle.blockedReason)
+    setLockingCycleKey(cycle.cycleKey)
+    try {
+      const res = await api('/api/gms-automation/lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cycleKey: cycle.cycleKey,
+          locked: nextLocked,
+        }),
+      })
+      if (res?.error) {
+        showToast(res.error, 'error')
+      } else {
+        setData(res)
+        const name = cycle.displayName || cycle.cycleKey
+        showToast(
+          nextLocked
+            ? `Đã tạm khóa ${name} (${cycle.cycleKey}) — không tính vào báo cáo.`
+            : `Đã mở khóa ${name} (${cycle.cycleKey}).`
+        )
+      }
+    } catch (e) {
+      showToast(`Lỗi cập nhật trạng thái khóa: ${e.message}`, 'error')
+    } finally {
+      setLockingCycleKey(null)
     }
   }
 
@@ -391,7 +423,9 @@ export default function GmsAutomationTab() {
                 {isTaskView ? 'GMS Task Automation' : 'GMS Regression Automation'}
               </h1>
               <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60">
-                {isTaskView ? 'PROD Released · GMS-C1266..C1337' : 'PROD · SSD-C494..C508'}
+                {isTaskView
+                  ? `PROD Released · ${taskSummary.totalCycles || 19} Task Cycles`
+                  : 'PROD · SSD-C494..C508'}
               </span>
               <a
                 href={
@@ -452,8 +486,8 @@ export default function GmsAutomationTab() {
                 {syncingAll
                   ? 'Đang đồng bộ Jira...'
                   : isTaskView
-                  ? 'Đồng bộ 17 cycle Task'
-                  : 'Đồng bộ 15 cycle Regression'}
+                  ? `Đồng bộ ${taskSummary.totalCycles || 19} cycle Task`
+                  : `Đồng bộ ${regressionSummary.totalCycles || 15} cycle Regression`}
               </span>
             </button>
           </div>
@@ -501,8 +535,10 @@ export default function GmsAutomationTab() {
             onExpandAll={handleExpandAll}
             onCollapseAll={handleCollapseAll}
             syncingCycleKey={syncingCycleKey}
+            lockingCycleKey={lockingCycleKey}
             enqueuingKey={enqueuingKey}
             onSyncCycle={handleSyncCycle}
+            onToggleLock={handleToggleLock}
             onEnqueueCycle={(cycleKey) => handleEnqueue(cycleKey, 'ALL')}
             onEnqueueCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
             onOpenVideo={(cycle, tc) =>
@@ -531,8 +567,10 @@ export default function GmsAutomationTab() {
             onExpandAll={handleExpandAll}
             onCollapseAll={handleCollapseAll}
             syncingCycleKey={syncingCycleKey}
+            lockingCycleKey={lockingCycleKey}
             enqueuingKey={enqueuingKey}
             onSyncCycle={handleSyncCycle}
+            onToggleLock={handleToggleLock}
             onEnqueueCycle={(cycleKey) => handleEnqueue(cycleKey, 'ALL')}
             onEnqueueCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
             onOpenVideo={(cycle, tc) =>

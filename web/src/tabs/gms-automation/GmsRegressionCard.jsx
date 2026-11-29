@@ -5,6 +5,7 @@ import {
   ChevronRight,
   ChevronDown,
   Lock,
+  Unlock,
   Loader2,
   FileCode2,
   FolderKanban,
@@ -67,9 +68,11 @@ export default function GmsRegressionCard({
   showModuleBadge = false,
   isExpanded = false,
   isSyncing = false,
+  isLocking = false,
   enqueuingKey = null,
   onToggleExpand,
   onSyncCycle,
+  onToggleLock,
   onEnqueueCycle,
   onEnqueueCase,
   onOpenVideo,
@@ -78,7 +81,7 @@ export default function GmsRegressionCard({
 }) {
   const isEnqueuing = enqueuingKey === `${cycle.cycleKey}:ALL`
   const hasActiveQueue = Boolean(cycle.activeQueueItem)
-  const isBlocked = Boolean(cycle.blockedReason)
+  const isBlocked = Boolean(cycle.isLocked || cycle.blockedReason)
 
   const passPct = cycle.totalCases > 0 ? (cycle.passCount / cycle.totalCases) * 100 : 0
   const failPct = cycle.totalCases > 0 ? (cycle.failCount / cycle.totalCases) * 100 : 0
@@ -91,7 +94,9 @@ export default function GmsRegressionCard({
     <div
       id={`gms-cycle-${cycle.cycleKey}`}
       className={`group relative rounded-xl border transition-all overflow-hidden bg-white dark:bg-neutral-900 ${
-        isExpanded
+        isBlocked
+          ? 'border-amber-200/80 dark:border-amber-900/50 bg-amber-50/15 dark:bg-neutral-900/75 opacity-85 hover:opacity-100'
+          : isExpanded
           ? 'border-emerald-300/90 dark:border-emerald-800/80 shadow-sm'
           : 'border-gray-200/90 dark:border-neutral-800 hover:border-gray-300 dark:hover:border-neutral-700 hover:shadow-2xs'
       }`}
@@ -144,6 +149,12 @@ export default function GmsRegressionCard({
                   <StatusIcon size={11} />
                   <span>{statusMeta.label}</span>
                 </span>
+
+                {isBlocked && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-gray-100 text-gray-500 border border-gray-200/80 dark:bg-neutral-800 dark:text-gray-400 dark:border-neutral-700">
+                    Không tính vào báo cáo
+                  </span>
+                )}
               </div>
 
               {/* Line 2: Context tags (Module, Spec file, Technical suite name) */}
@@ -181,6 +192,33 @@ export default function GmsRegressionCard({
                 )}
               </div>
             </div>
+
+            {onToggleLock && (
+              <button
+                type="button"
+                disabled={isLocking || hasActiveQueue}
+                onClick={() => onToggleLock(cycle)}
+                title={
+                  isBlocked
+                    ? `Mở khóa ${title} để chạy CI và tính lại vào báo cáo`
+                    : `Tạm khóa ${title} (sẽ không chạy CI và không tính vào báo cáo)`
+                }
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-all disabled:opacity-50 cursor-pointer ${
+                  isBlocked
+                    ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+                    : 'border-amber-200/80 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-900/40'
+                }`}
+              >
+                {isLocking ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : isBlocked ? (
+                  <Unlock size={13} />
+                ) : (
+                  <Lock size={13} />
+                )}
+                <span>{isBlocked ? 'Mở khóa' : 'Tạm khóa'}</span>
+              </button>
+            )}
 
             <button
               type="button"
