@@ -1,5 +1,31 @@
 [
   {
+    "id": "GMS_TASK_C1381",
+    "category": "task",
+    "project": "GMS",
+    "cycleKey": "GMS-C1381",
+    "name": "Giờ hẹn lấy/giao hàng (Form đơn, Kho gửi, QLGN)",
+    "taskKeys": ["GOP-4579"],
+    "executionEnvironment": "prod",
+    "productKbPath": "docs/by-team/qc/output/VI.gms/modules/01.tao-don-hang",
+    "ciSuiteId": "GMS_TASK_C1381",
+    "specFile": "tests/gms-tasks/gms-c1381-gio-hen-lay-giao-hang.spec.ts",
+    "cases": []
+  },
+  {
+    "id": "GMS_TASK_C1380",
+    "category": "task",
+    "project": "GMS",
+    "cycleKey": "GMS-C1380",
+    "name": "Mở thẳng chi tiết khách hàng từ tra cứu (GMS & BMS)",
+    "taskKeys": ["GOP-4654"],
+    "executionEnvironment": "prod",
+    "productKbPath": "docs/by-team/qc/output/VI.gms/modules/05.tim-kiem-don-hang",
+    "ciSuiteId": "GMS_TASK_C1380",
+    "specFile": "tests/gms-tasks/gms-c1380-mo-chi-tiet-khach-hang-tu-tra-cuu.spec.ts",
+    "cases": []
+  },
+  {
     "id": "GMS_TASK_C1363",
     "category": "task",
     "project": "GMS",
