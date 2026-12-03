@@ -24,6 +24,16 @@ import {
   saveManualReportSnapshot,
   removeGmsReportEntry,
   setGmsRegressionLock,
+  getRegressionTaskCreateMeta,
+  buildRegressionTaskDescription,
+  createGmsRegressionTask,
+  linkExistingGmsRegressionTask,
+  updateGmsRegressionTask,
+  relinkGmsRegressionTaskCycles,
+  removeGmsRegressionTask,
+  runGmsRegressionTaskBatch,
+  buildGmsRegressionTaskReport,
+  postGmsRegressionTaskComment,
 } from './gms-automation.js'
 
 const app = express()
@@ -1923,6 +1933,129 @@ app.post('/api/gms-automation/lock', (req, res) => {
     res.json(buildGmsAutomationState())
   } catch (e) {
     res.status(400).json({ error: e.message })
+  }
+})
+
+// ─── Sprint Regression Task Management APIs ──────────────────────────────────
+
+// Lấy metadata mặc định khi tạo Task Regression (Active Sprint, user, labels, unlocked modules)
+app.get('/api/gms-automation/regression-tasks/meta', async (req, res) => {
+  try {
+    const meta = await getRegressionTaskCreateMeta()
+    res.json(meta)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Preview Description chuẩn GOP-4602 theo danh sách cycleKeys đã chọn
+app.post('/api/gms-automation/regression-tasks/preview-description', (req, res) => {
+  try {
+    const { cycleKeys = [], priorityNotes = '' } = req.body || {}
+    const description = buildRegressionTaskDescription({ cycleKeys, priorityNotes })
+    res.json({ description })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+// Tạo mới Task Regression trên Jira + gắn các Cycle (Zephyr traceLinks)
+app.post('/api/gms-automation/regression-tasks', async (req, res) => {
+  try {
+    const result = await createGmsRegressionTask(req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Liên kết 1 Task Regression đã tạo sẵn trên Jira (VD: GOP-4694)
+app.post('/api/gms-automation/regression-tasks/link-existing', async (req, res) => {
+  try {
+    const result = await linkExistingGmsRegressionTask(req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+// Cập nhật danh sách module / đồng bộ lại Description lên Jira
+app.put('/api/gms-automation/regression-tasks/:id', async (req, res) => {
+  try {
+    const result = await updateGmsRegressionTask(req.params.id, req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+// Thử gắn lại các Test Cycle vào Task trên Jira (Zephyr traceLinks)
+app.post('/api/gms-automation/regression-tasks/:id/relink', async (req, res) => {
+  try {
+    const result = await relinkGmsRegressionTaskCycles(req.params.id)
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Xóa Task Regression khỏi danh sách theo dõi trên dashboard (không xóa issue trên Jira)
+app.delete('/api/gms-automation/regression-tasks/:id', (req, res) => {
+  try {
+    const state = removeGmsRegressionTask(req.params.id)
+    res.json({ ok: true, state })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Chạy hàng loạt các module (hoặc chạy lại module/TC fail) của 1 Task Regression
+app.post('/api/gms-automation/regression-tasks/:id/run', async (req, res) => {
+  try {
+    const result = await runGmsRegressionTaskBatch(req.params.id, req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(e.needConfig ? 400 : 500).json({
+      error: e.message,
+      needConfig: Boolean(e.needConfig),
+    })
+  }
+})
+
+// Đồng bộ lại kết quả mới nhất từ Jira Zephyr cho tất cả các module thuộc Task Regression
+app.post('/api/gms-automation/regression-tasks/:id/sync', async (req, res) => {
+  try {
+    const reportBefore = buildGmsRegressionTaskReport(req.params.id)
+    const keys = (reportBefore?.task?.cycleKeys || [])
+    const batchSize = 4
+    for (let i = 0; i < keys.length; i += batchSize) {
+      const chunk = keys.slice(i, i + batchSize)
+      await Promise.allSettled(chunk.map((ck) => syncGmsCycle(ck)))
+    }
+    const report = buildGmsRegressionTaskReport(req.params.id)
+    res.json({ report, state: buildGmsAutomationState() })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Lấy báo cáo tổng thể (tính theo kết quả mới nhất/lần cuối cùng của từng testcase)
+app.get('/api/gms-automation/regression-tasks/:id/report', (req, res) => {
+  try {
+    const report = buildGmsRegressionTaskReport(req.params.id)
+    res.json(report)
+  } catch (e) {
+    res.status(404).json({ error: e.message })
+  }
+})
+
+// Xác nhận và gửi Comment báo cáo (+ tùy chọn ảnh PNG tổng hợp) lên Jira Task
+app.post('/api/gms-automation/regression-tasks/:id/comment', async (req, res) => {
+  try {
+    const result = await postGmsRegressionTaskComment(req.params.id, req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
   }
 })
 

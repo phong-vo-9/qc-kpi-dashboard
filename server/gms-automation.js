@@ -14,6 +14,14 @@ import {
   recordGmsRunHistory,
   getGmsRunHistory,
   deleteGmsRunHistory,
+  getGmsRegressionTasks,
+  getGmsRegressionTaskById,
+  getGmsRegressionTaskByIssueKey,
+  saveGmsRegressionTask,
+  deleteGmsRegressionTask,
+  getGmsRegressionBatches,
+  getGmsRegressionBatchById,
+  saveGmsRegressionBatch,
 } from './db.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -757,7 +765,12 @@ export async function testGitlabConnection() {
 }
 
 // Enqueue a cycle or single testcase run on GitLab CI
-export async function enqueueGmsRun({ cycleKey, caseKey = 'ALL' }) {
+export async function enqueueGmsRun({
+  cycleKey,
+  caseKey = 'ALL',
+  batchId = '',
+  continueOnFail = false,
+}) {
   const regressionSuite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
   const taskSuite = regressionSuite ? null : GMS_TASK_CYCLES.find((s) => s.cycleKey === cycleKey)
   const suite = regressionSuite || taskSuite
@@ -902,6 +915,8 @@ export async function enqueueGmsRun({ cycleKey, caseKey = 'ALL' }) {
     status,
     warningMsg,
     synced: false,
+    batchId: batchId || '',
+    continueOnFail: Boolean(continueOnFail),
     createdAt: new Date().toISOString(),
   }
 
@@ -1000,13 +1015,16 @@ export async function recheckGmsQueue(targetRunId = null) {
             (item.runId && c.runId === item.runId) ||
             (item.pipelineId && c.pipelineId === item.pipelineId)
         )
+        const autoContinue = Boolean(item.continueOnFail) && matched && jobStatus === 'failed'
         saveGmsQueueItem({
           ...item,
           jobId,
           gitSha,
-          status: 'needs_check',
+          status: autoContinue ? 'completed_fail' : 'needs_check',
           synced: matched,
-          warningMsg: matched
+          warningMsg: autoContinue
+            ? 'Có TC Fail (đã đồng bộ Jira) — tự động chạy tiếp module kế tiếp trong batch.'
+            : matched
             ? 'Job kết thúc có TC Fail (đã đồng bộ lên Jira). Vui lòng kiểm tra kết quả hoặc kết thúc lượt lỗi.'
             : 'Chưa xác nhận lệnh bắt đầu job hoặc lượt chạy bị gián đoạn; hàng chờ giữ nguyên, không tự gửi lại.',
         })
@@ -1038,6 +1056,9 @@ export async function recheckGmsQueue(targetRunId = null) {
       }
     }
   }
+
+  // Update regression batch statuses based on latest queue states
+  refreshRegressionBatchStatuses()
 
   return getGmsQueueItems()
 }
@@ -1097,7 +1118,7 @@ export function buildGmsAutomationState() {
     ['running', 'queued', 'needs_check'].includes(q.status)
   )
   const historyQueue = queue
-    .filter((q) => ['completed', 'dismissed'].includes(q.status))
+    .filter((q) => ['completed', 'completed_fail', 'dismissed'].includes(q.status))
     .slice(-20)
     .reverse()
 
@@ -1343,6 +1364,12 @@ export function buildGmsAutomationState() {
   )
   const taskSprints = [...sprintMap.entries()].map(([name, count]) => ({ name, count }))
 
+  const regressionTasks = buildRegressionTasksView({
+    cycles,
+    queue,
+    jiraUrl: jiraEnv.url,
+  })
+
   return {
     summary: {
       totalCycles,
@@ -1369,6 +1396,7 @@ export function buildGmsAutomationState() {
     activeQueue,
     historyQueue,
     cycles,
+    regressionTasks,
     taskAutomation: {
       summary: {
         totalCycles: taskTotalCycles,
@@ -1748,4 +1776,1121 @@ export function getGmsStabilityReport({ category = 'regression', days = 30, cycl
 
 export function removeGmsReportEntry(id) {
   return deleteGmsRunHistory(id)
+}
+
+// ─── Sprint Regression Task Management (Jira + Zephyr TraceLinks + Batch Run + Confirmed Comment) ───
+
+const GMS_AGILE_BOARD_ID = 40
+
+async function jiraRequest(path, options = {}) {
+  const { url } = getJiraEnv()
+  const auth = getJiraAuthHeader()
+  const isForm = options.body instanceof FormData
+  const res = await fetch(`${url}${path}`, {
+    ...options,
+    headers: {
+      Authorization: auth,
+      Accept: 'application/json',
+      ...(!isForm && options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    },
+    signal: AbortSignal.timeout(options.timeoutMs || 25000),
+  })
+  const text = await res.text().catch(() => '')
+  let data = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = text
+  }
+  if (!res.ok) {
+    let detail = ''
+    if (data && typeof data === 'object') {
+      const msgs = []
+      if (Array.isArray(data.errorMessages) && data.errorMessages.length) {
+        msgs.push(...data.errorMessages)
+      }
+      if (data.errors && typeof data.errors === 'object') {
+        for (const [k, v] of Object.entries(data.errors)) {
+          msgs.push(`${k}: ${v}`)
+        }
+      }
+      if (data.message) msgs.push(data.message)
+      detail = msgs.join(' | ')
+    } else if (typeof data === 'string') {
+      detail = data.slice(0, 300)
+    }
+    throw new Error(`Jira API lỗi (${res.status}) ${path}: ${detail || res.statusText}`)
+  }
+  return data
+}
+
+function toVietnamDateParts(isoOrDate) {
+  const d = isoOrDate ? new Date(isoOrDate) : new Date()
+  if (Number.isNaN(d.getTime())) return null
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d)
+  const map = {}
+  for (const p of parts) map[p.type] = p.value
+  return {
+    year: Number(map.year),
+    month: Number(map.month),
+    day: Number(map.day),
+    isoDate: `${map.year}-${map.month}-${map.day}`,
+    vnDate: `${map.day}/${map.month}/${map.year}`,
+  }
+}
+
+function buildDefaultSummaryFromSprint(sprint) {
+  if (!sprint?.name) {
+    const today = toVietnamDateParts(new Date())
+    return `[Regression Test] Sprint GMS - ${today?.vnDate || ''}`
+  }
+  const name = String(sprint.name).trim()
+  // "GMS 01/12/2026 - 14/12/2026" -> "[Regression Test] Sprint GMS - 01/12/2026 → 14/12/2026"
+  const m = name.match(/^GMS\s+(\d{1,2}\/\d{1,2}\/\d{4})\s*[-–→]\s*(\d{1,2}\/\d{1,2}\/\d{4})/i)
+  if (m) {
+    return `[Regression Test] Sprint GMS - ${m[1]} → ${m[2]}`
+  }
+  return `[Regression Test] Sprint ${name}`
+}
+
+function computeQuarterLabel(isoDate) {
+  const p = toVietnamDateParts(isoDate || new Date())
+  const month = p?.month || new Date().getMonth() + 1
+  const year = p?.year || new Date().getFullYear()
+  const q = Math.ceil(month / 3)
+  return `Q${q}-${year}`
+}
+
+function resolveOrderedRegressionSuites(cycleKeys = []) {
+  const keySet = new Set(
+    (Array.isArray(cycleKeys) ? cycleKeys : [])
+      .map((k) => String(k || '').trim().toUpperCase())
+      .filter(Boolean)
+  )
+  const metaOrder = Object.keys(GMS_REGRESSION_META)
+  // Order by logical business flow defined in GMS_REGRESSION_META (Tạo đơn -> Cập nhật -> ... -> Giao hàng)
+  return GMS_SUITES.filter((s) => keySet.has(s.cycleKey.toUpperCase())).sort((a, b) => {
+    const ia = metaOrder.indexOf(a.cycleKey)
+    const ib = metaOrder.indexOf(b.cycleKey)
+    if (ia !== -1 && ib !== -1) return ia - ib
+    if (ia !== -1) return -1
+    if (ib !== -1) return 1
+    return GMS_SUITES.indexOf(a) - GMS_SUITES.indexOf(b)
+  })
+}
+
+export function buildRegressionTaskDescription({ cycleKeys = [], priorityNotes = '', jiraUrl } = {}) {
+  const baseUrl = String(jiraUrl || getJiraEnv().url || 'https://jira.vexere.net').replace(/\/$/, '')
+  const suites = resolveOrderedRegressionSuites(cycleKeys)
+  const lines = ['h2. Checklist theo module']
+
+  suites.forEach((suite, idx) => {
+    const meta = resolveRegressionMeta(suite)
+    const displayName = meta.displayName || suite.name
+    const cases = Array.isArray(suite.cases) ? suite.cases : []
+    const cycleUrl = `${baseUrl}/secure/Tests.jspa#/testPlayer/${suite.cycleKey}`
+
+    lines.push(`h3. ${idx + 1}. ${displayName} (${cases.length} testcase)`)
+    lines.push('')
+    lines.push(`*Test cycle:* [${suite.cycleKey} — ${displayName}|${cycleUrl}]`)
+
+    for (const tc of cases) {
+      const cleanTitle = String(tc.title || tc.name || tc.key)
+        .replace(/^GMS PROD\s*-\s*[^-]+\s*-\s*/i, '')
+        .trim()
+      const suffix = cleanTitle.endsWith('.') ? '' : '.'
+      lines.push(` * ${cleanTitle} (${tc.key})${suffix}`)
+    }
+    lines.push('')
+  })
+
+  const trimmedNotes = String(priorityNotes || '').trim()
+  if (trimmedNotes) {
+    lines.push('h2. Các điểm cần ưu tiên kiểm tra lại')
+    for (const rawLine of trimmedNotes.split(/\r?\n/)) {
+      const l = rawLine.trim()
+      if (!l) continue
+      if (/^[*#]\s+/.test(l)) {
+        lines.push(` ${l}`)
+      } else {
+        lines.push(` * ${l}`)
+      }
+    }
+  }
+
+  return lines.join('\n').trim()
+}
+
+export async function getRegressionTaskCreateMeta() {
+  const [sprintsRes, myselfRes] = await Promise.allSettled([
+    jiraRequest(`/rest/agile/1.0/board/${GMS_AGILE_BOARD_ID}/sprint?state=active,future`),
+    jiraRequest('/rest/api/2/myself'),
+  ])
+
+  const rawSprints =
+    sprintsRes.status === 'fulfilled' && Array.isArray(sprintsRes.value?.values)
+      ? sprintsRes.value.values
+      : []
+
+  const sprints = rawSprints
+    .filter((s) => s && s.name && !/^bug backlog$/i.test(String(s.name).trim()))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      state: s.state,
+      startDate: toVietnamDateParts(s.startDate)?.isoDate || '',
+      endDate: toVietnamDateParts(s.endDate)?.isoDate || '',
+      goal: s.goal || '',
+    }))
+    .sort((a, b) => {
+      if (a.state === 'active' && b.state !== 'active') return -1
+      if (b.state === 'active' && a.state !== 'active') return 1
+      return (b.id || 0) - (a.id || 0)
+    })
+
+  const activeSprint = sprints.find((s) => s.state === 'active') || sprints[0] || null
+  const myself =
+    myselfRes.status === 'fulfilled' && myselfRes.value
+      ? {
+          key: myselfRes.value.key || '',
+          name: myselfRes.value.name || '',
+          displayName: myselfRes.value.displayName || myselfRes.value.name || '',
+        }
+      : null
+
+  const quarterLabel = computeQuarterLabel(activeSprint?.startDate || new Date())
+  const defaultLabels = [
+    'AutomationTest',
+    'RegressionTest',
+    quarterLabel,
+    'Review1',
+    'TestCase1',
+    'TestDesign1',
+  ]
+
+  // Default ticked modules: all currently unlocked Regression Modules
+  const locksMap = getGmsRegressionLocks()
+  const defaultCycleKeys = GMS_SUITES.filter(
+    (s) => !resolveEffectiveRegressionLock(s, locksMap).isLocked
+  ).map((s) => s.cycleKey)
+
+  return {
+    myself,
+    sprints,
+    activeSprint,
+    defaults: {
+      project: 'GOP',
+      summary: buildDefaultSummaryFromSprint(activeSprint),
+      sprintId: activeSprint?.id || null,
+      sprintName: activeSprint?.name || '',
+      startDate: activeSprint?.startDate || toVietnamDateParts(new Date())?.isoDate || '',
+      endDate: activeSprint?.endDate || '',
+      environment: 'Production',
+      qcWeight: 5,
+      labels: defaultLabels,
+      cycleKeys: defaultCycleKeys,
+    },
+  }
+}
+
+async function linkCycleToJiraIssue(cycleKey, issueId, issueKey) {
+  const resultBase = {
+    cycleKey,
+    issueKey,
+    issueId: String(issueId || ''),
+    linkedAt: new Date().toISOString(),
+  }
+
+  try {
+    const current = await jiraRequest(
+      `/rest/tests/1.0/testrun/${encodeURIComponent(cycleKey)}?fields=id,key,name,projectId,traceLinks`
+    )
+    const testRunId = current?.id
+    const existingLinks = Array.isArray(current?.traceLinks) ? current.traceLinks : []
+
+    if (existingLinks.some((l) => String(l.issueId) === String(issueId))) {
+      return { ...resultBase, ok: true, status: 'linked', method: 'already_linked' }
+    }
+
+    const errors = []
+
+    // Strategy 1: Zephyr internal PUT /rest/tests/1.0/testrun/{id} appending traceLinks (preserves old links)
+    if (testRunId) {
+      const mergedLinks = [
+        ...existingLinks.map((l) => ({
+          ...(l.id ? { id: l.id } : {}),
+          issueId: String(l.issueId),
+          type: l.type?.id ? { id: l.type.id } : { id: 2 },
+        })),
+        {
+          issueId: String(issueId),
+          type: { id: 2, systemKey: 'RELATED' },
+        },
+      ]
+      try {
+        await jiraRequest(`/rest/tests/1.0/testrun/${testRunId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            id: testRunId,
+            traceLinks: mergedLinks,
+          }),
+        })
+        const verify = await jiraRequest(
+          `/rest/tests/1.0/testrun/${encodeURIComponent(cycleKey)}?fields=id,traceLinks`
+        )
+        if (
+          Array.isArray(verify?.traceLinks) &&
+          verify.traceLinks.some((l) => String(l.issueId) === String(issueId))
+        ) {
+          return { ...resultBase, ok: true, status: 'linked', method: 'tests_put' }
+        }
+      } catch (e) {
+        errors.push(`tests_put: ${e.message}`)
+      }
+
+      // Strategy 2: Zephyr internal POST /rest/tests/1.0/tracelink
+      try {
+        await jiraRequest('/rest/tests/1.0/tracelink', {
+          method: 'POST',
+          body: JSON.stringify({
+            testRunId,
+            issueId: Number(issueId),
+            typeId: 2,
+          }),
+        })
+        const verify = await jiraRequest(
+          `/rest/tests/1.0/testrun/${encodeURIComponent(cycleKey)}?fields=id,traceLinks`
+        )
+        if (
+          Array.isArray(verify?.traceLinks) &&
+          verify.traceLinks.some((l) => String(l.issueId) === String(issueId))
+        ) {
+          return { ...resultBase, ok: true, status: 'linked', method: 'tracelink_post' }
+        }
+      } catch (e) {
+        errors.push(`tracelink_post: ${e.message}`)
+      }
+    }
+
+    // Strategy 3: ATM public API PUT /rest/atm/1.0/testrun/{cycleKey} (ONLY if cycle has no existing links so we never overwrite)
+    if (existingLinks.length === 0) {
+      try {
+        await jiraRequest(`/rest/atm/1.0/testrun/${encodeURIComponent(cycleKey)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ issueKey }),
+        })
+        const verify = await jiraRequest(
+          `/rest/tests/1.0/testrun/${encodeURIComponent(cycleKey)}?fields=id,traceLinks`
+        )
+        if (
+          Array.isArray(verify?.traceLinks) &&
+          verify.traceLinks.some((l) => String(l.issueId) === String(issueId))
+        ) {
+          return { ...resultBase, ok: true, status: 'linked', method: 'atm_put' }
+        }
+      } catch (e) {
+        errors.push(`atm_put: ${e.message}`)
+      }
+    }
+
+    return {
+      ...resultBase,
+      ok: false,
+      status: 'manual_required',
+      error:
+        errors.join(' ; ').slice(0, 350) ||
+        'Zephyr không cho phép tự động gắn cycle khác project, vui lòng mở link cycle trong Description.',
+    }
+  } catch (e) {
+    return {
+      ...resultBase,
+      ok: false,
+      status: 'manual_required',
+      error: e.message,
+    }
+  }
+}
+
+async function linkCyclesBatch(cycleKeys, issueId, issueKey) {
+  const results = {}
+  const batchSize = 3
+  for (let i = 0; i < cycleKeys.length; i += batchSize) {
+    const chunk = cycleKeys.slice(i, i + batchSize)
+    const settled = await Promise.all(
+      chunk.map((ck) => linkCycleToJiraIssue(ck, issueId, issueKey))
+    )
+    for (const r of settled) {
+      results[r.cycleKey] = r
+    }
+  }
+  return results
+}
+
+export async function createGmsRegressionTask(input = {}) {
+  const rawCycleKeys = Array.isArray(input.cycleKeys) ? input.cycleKeys : []
+  const validSuites = resolveOrderedRegressionSuites(rawCycleKeys)
+  if (validSuites.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất 1 Regression Module để tạo task.')
+  }
+  const orderedCycleKeys = validSuites.map((s) => s.cycleKey)
+  const summary = String(input.summary || '').trim()
+  if (!summary) {
+    throw new Error('Vui lòng nhập tiêu đề (Summary) cho Task Regression.')
+  }
+
+  const priorityNotes = String(input.priorityNotes || '').trim()
+  const description = String(input.description || '').trim() ||
+    buildRegressionTaskDescription({
+      cycleKeys: orderedCycleKeys,
+      priorityNotes,
+    })
+
+  const environment = String(input.environment || 'Production').trim() || 'Production'
+  const qcWeight = Number(input.qcWeight) > 0 ? Number(input.qcWeight) : 5
+  const startDate = String(input.startDate || '').trim()
+  const endDate = String(input.endDate || '').trim()
+  const sprintId = input.sprintId ? Number(input.sprintId) : null
+  const sprintName = String(input.sprintName || '').trim()
+  const labels = Array.isArray(input.labels)
+    ? Array.from(new Set(input.labels.map((l) => String(l || '').trim()).filter(Boolean)))
+    : ['AutomationTest', 'RegressionTest', computeQuarterLabel(startDate)]
+
+  let myself = null
+  try {
+    myself = await jiraRequest('/rest/api/2/myself')
+  } catch { }
+
+  const fields = {
+    project: { key: 'GOP' },
+    issuetype: { name: 'Task' },
+    summary,
+    description,
+    priority: { name: 'Medium' },
+    labels,
+  }
+  if (myself?.name) {
+    fields.assignee = { name: myself.name }
+    fields.reporter = { name: myself.name }
+    fields.customfield_10503 = { name: myself.name }
+  }
+  if (sprintId && Number.isFinite(sprintId)) {
+    fields.customfield_10107 = sprintId
+  }
+  if (environment) {
+    fields.customfield_10500 = { value: environment }
+  }
+  if (qcWeight) {
+    fields.customfield_13212 = qcWeight
+  }
+  if (startDate) {
+    fields.customfield_11203 = startDate
+  }
+  if (endDate) {
+    fields.customfield_11204 = endDate
+    fields.duedate = endDate
+  }
+
+  const created = await jiraRequest('/rest/api/2/issue', {
+    method: 'POST',
+    body: JSON.stringify({ fields }),
+  })
+
+  const issueKey = created?.key
+  const issueId = String(created?.id || '')
+  if (!issueKey) {
+    throw new Error('Jira không trả về mã task sau khi tạo.')
+  }
+
+  let linkedCycles = {}
+  if (input.linkCycles !== false) {
+    linkedCycles = await linkCyclesBatch(orderedCycleKeys, issueId, issueKey)
+  }
+
+  const task = saveGmsRegressionTask({
+    id: randomUUID(),
+    issueKey,
+    issueId,
+    summary,
+    sprintId,
+    sprintName,
+    environment,
+    qcWeight,
+    startDate,
+    endDate,
+    labels,
+    cycleKeys: orderedCycleKeys,
+    linkedCycles,
+    priorityNotes,
+    description,
+    status: 'created',
+    jiraComments: [],
+  })
+
+  return {
+    task,
+    linkedCycles,
+    state: buildGmsAutomationState(),
+  }
+}
+
+export async function linkExistingGmsRegressionTask(input = {}) {
+  const rawKey = String(input.issueKey || '').trim().toUpperCase()
+  const keyMatch = rawKey.match(/[A-Z][A-Z0-9]+-\d+/)
+  if (!keyMatch) {
+    throw new Error('Mã Task Jira không hợp lệ (VD: GOP-4694).')
+  }
+  const issueKey = keyMatch[0]
+
+  const existingLocal = getGmsRegressionTaskByIssueKey(issueKey)
+  if (existingLocal) {
+    throw new Error(`Task ${issueKey} đã được thêm vào danh sách quản lý Regression.`)
+  }
+
+  const rawCycleKeys = Array.isArray(input.cycleKeys) ? input.cycleKeys : []
+  const validSuites = resolveOrderedRegressionSuites(rawCycleKeys)
+  if (validSuites.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất 1 Regression Module cho task này.')
+  }
+  const orderedCycleKeys = validSuites.map((s) => s.cycleKey)
+
+  const issue = await jiraRequest(`/rest/api/2/issue/${encodeURIComponent(issueKey)}`)
+  const f = issue?.fields || {}
+  const issueId = String(issue?.id || '')
+  const summary = f.summary || issueKey
+  const sprintArr = Array.isArray(f.customfield_10107) ? f.customfield_10107 : []
+  let sprintName = ''
+  let sprintId = null
+  if (sprintArr.length > 0) {
+    const lastSp = String(sprintArr[sprintArr.length - 1] || '')
+    const nameM = lastSp.match(/name=([^,\]]+)/)
+    const idM = lastSp.match(/id=(\d+)/)
+    if (nameM) sprintName = nameM[1].trim()
+    if (idM) sprintId = Number(idM[1])
+  }
+
+  const priorityNotes = String(input.priorityNotes || '').trim()
+  let description = f.description || ''
+  if (input.updateDescription) {
+    description = String(input.description || '').trim() ||
+      buildRegressionTaskDescription({ cycleKeys: orderedCycleKeys, priorityNotes })
+    await jiraRequest(`/rest/api/2/issue/${encodeURIComponent(issueKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ fields: { description } }),
+    })
+  }
+
+  let linkedCycles = {}
+  if (input.linkCycles !== false && issueId) {
+    linkedCycles = await linkCyclesBatch(orderedCycleKeys, issueId, issueKey)
+  }
+
+  const task = saveGmsRegressionTask({
+    id: randomUUID(),
+    issueKey,
+    issueId,
+    summary,
+    sprintId,
+    sprintName,
+    environment: f.customfield_10500?.value || 'Production',
+    qcWeight: Number(f.customfield_13212) || 5,
+    startDate: f.customfield_11203 || '',
+    endDate: f.customfield_11204 || f.duedate || '',
+    labels: Array.isArray(f.labels) ? f.labels : [],
+    cycleKeys: orderedCycleKeys,
+    linkedCycles,
+    priorityNotes,
+    description,
+    status: 'created',
+    jiraComments: [],
+  })
+
+  return {
+    task,
+    linkedCycles,
+    state: buildGmsAutomationState(),
+  }
+}
+
+export async function updateGmsRegressionTask(taskId, input = {}) {
+  const existing = getGmsRegressionTaskById(taskId)
+  if (!existing) throw new Error('Không tìm thấy Task Regression.')
+
+  const rawCycleKeys = Array.isArray(input.cycleKeys) ? input.cycleKeys : existing.cycleKeys
+  const validSuites = resolveOrderedRegressionSuites(rawCycleKeys)
+  if (validSuites.length === 0) {
+    throw new Error('Task Regression phải có ít nhất 1 Regression Module.')
+  }
+  const orderedCycleKeys = validSuites.map((s) => s.cycleKey)
+  const priorityNotes = input.priorityNotes !== undefined ? String(input.priorityNotes || '').trim() : existing.priorityNotes
+  const summary = input.summary !== undefined ? String(input.summary || '').trim() || existing.summary : existing.summary
+
+  let description = existing.description
+  if (input.syncDescriptionToJira) {
+    description = String(input.description || '').trim() ||
+      buildRegressionTaskDescription({ cycleKeys: orderedCycleKeys, priorityNotes })
+    await jiraRequest(`/rest/api/2/issue/${encodeURIComponent(existing.issueKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        fields: {
+          summary,
+          description,
+        },
+      }),
+    })
+  } else if (input.description !== undefined) {
+    description = String(input.description || '')
+  }
+
+  let linkedCycles = { ...(existing.linkedCycles || {}) }
+  if (input.linkNewCycles !== false && existing.issueId) {
+    const needLink = orderedCycleKeys.filter((ck) => !linkedCycles[ck]?.ok)
+    if (needLink.length > 0) {
+      const newlyLinked = await linkCyclesBatch(needLink, existing.issueId, existing.issueKey)
+      linkedCycles = { ...linkedCycles, ...newlyLinked }
+    }
+  }
+
+  const updated = saveGmsRegressionTask({
+    ...existing,
+    summary,
+    cycleKeys: orderedCycleKeys,
+    linkedCycles,
+    priorityNotes,
+    description,
+  })
+
+  return {
+    task: updated,
+    state: buildGmsAutomationState(),
+  }
+}
+
+export async function relinkGmsRegressionTaskCycles(taskId) {
+  const existing = getGmsRegressionTaskById(taskId)
+  if (!existing) throw new Error('Không tìm thấy Task Regression.')
+
+  let issueId = existing.issueId
+  if (!issueId) {
+    const issue = await jiraRequest(`/rest/api/2/issue/${encodeURIComponent(existing.issueKey)}?fields=summary`)
+    issueId = String(issue?.id || '')
+  }
+  if (!issueId) throw new Error(`Không lấy được Issue ID của ${existing.issueKey} từ Jira.`)
+
+  const linkedCycles = await linkCyclesBatch(existing.cycleKeys || [], issueId, existing.issueKey)
+  const updated = saveGmsRegressionTask({
+    ...existing,
+    issueId,
+    linkedCycles,
+  })
+
+  return {
+    task: updated,
+    linkedCycles,
+    state: buildGmsAutomationState(),
+  }
+}
+
+export function removeGmsRegressionTask(taskId) {
+  deleteGmsRegressionTask(taskId)
+  return buildGmsAutomationState()
+}
+
+export async function runGmsRegressionTaskBatch(taskId, options = {}) {
+  const task = getGmsRegressionTaskById(taskId)
+  if (!task) throw new Error('Không tìm thấy Task Regression.')
+
+  const mode = options.mode || 'all' // 'all' | 'failed_modules' | 'failed_cases' | 'selected'
+  const continueOnFail = options.continueOnFail !== false
+  const locksMap = getGmsRegressionLocks()
+  const snapshots = getGmsCycleSnapshots()
+
+  // Build target list of { cycleKey, caseKey }
+  const targets = []
+  const skipped = []
+
+  const taskCycleKeys = Array.isArray(task.cycleKeys) ? task.cycleKeys : []
+
+  if (mode === 'failed_cases') {
+    const selectedCaseKeys = Array.isArray(options.caseKeys)
+      ? new Set(options.caseKeys.map((k) => String(k).toUpperCase()))
+      : null
+
+    for (const ck of taskCycleKeys) {
+      const suite = GMS_SUITES.find((s) => s.cycleKey === ck)
+      if (!suite) continue
+      const lock = resolveEffectiveRegressionLock(suite, locksMap)
+      if (lock.isLocked) {
+        skipped.push({ cycleKey: ck, reason: `Đang tạm khóa: ${lock.reason}` })
+        continue
+      }
+      const snap = snapshots[ck]
+      const failedCases = (snap?.cases || []).filter(
+        (c) =>
+          (c.status === 'Fail' || c.status === 'Blocked') &&
+          (!selectedCaseKeys || selectedCaseKeys.has(String(c.key).toUpperCase()))
+      )
+      for (const tc of failedCases) {
+        targets.push({ cycleKey: ck, caseKey: tc.key })
+      }
+    }
+    if (targets.length === 0) {
+      throw new Error('Không có Test Case Fail/Blocked nào để chạy lại.')
+    }
+  } else {
+    let candidateCycles = taskCycleKeys
+    if (mode === 'failed_modules') {
+      candidateCycles = taskCycleKeys.filter((ck) => {
+        const snap = snapshots[ck]
+        if (!snap) return true
+        return (snap.failCount || 0) > 0 || (snap.blockedCount || 0) > 0 || (snap.notExecutedCount || 0) > 0
+      })
+      if (candidateCycles.length === 0) {
+        throw new Error('Tất cả các module trong task đã Pass 100%, không có module Fail/chưa chạy.')
+      }
+    } else if (mode === 'selected' && Array.isArray(options.cycleKeys) && options.cycleKeys.length > 0) {
+      const wanted = new Set(options.cycleKeys)
+      candidateCycles = taskCycleKeys.filter((ck) => wanted.has(ck))
+    }
+
+    for (const ck of candidateCycles) {
+      const suite = GMS_SUITES.find((s) => s.cycleKey === ck)
+      if (!suite) continue
+      const lock = resolveEffectiveRegressionLock(suite, locksMap)
+      if (lock.isLocked) {
+        skipped.push({ cycleKey: ck, reason: `Đang tạm khóa: ${lock.reason}` })
+        continue
+      }
+      targets.push({ cycleKey: ck, caseKey: options.caseKey || 'ALL' })
+    }
+  }
+
+  if (targets.length === 0) {
+    throw new Error('Không có module hợp lệ (đang mở khóa) nào để đưa vào hàng chờ chạy.')
+  }
+
+  const batchId = randomUUID()
+  const enqueuedItems = []
+  const errors = []
+
+  for (const t of targets) {
+    try {
+      const item = await enqueueGmsRun({
+        cycleKey: t.cycleKey,
+        caseKey: t.caseKey,
+        batchId,
+        continueOnFail,
+      })
+      enqueuedItems.push(item)
+    } catch (e) {
+      if (e.needConfig) throw e
+      errors.push({ cycleKey: t.cycleKey, caseKey: t.caseKey, error: e.message })
+    }
+  }
+
+  if (enqueuedItems.length === 0) {
+    throw new Error(
+      errors.map((e) => `${e.cycleKey}${e.caseKey !== 'ALL' ? '/' + e.caseKey : ''}: ${e.error}`).join(' ; ') ||
+        'Không thể thêm module nào vào hàng chờ CI/CD.'
+    )
+  }
+
+  const batch = saveGmsRegressionBatch({
+    id: batchId,
+    taskId: task.id,
+    issueKey: task.issueKey,
+    batchType: mode,
+    cycleKeys: Array.from(new Set(enqueuedItems.map((i) => i.cycleKey))),
+    queueRunIds: enqueuedItems.map((i) => i.runId),
+    continueOnFail,
+    status: 'running',
+    startedAt: new Date().toISOString(),
+  })
+
+  saveGmsRegressionTask({
+    ...task,
+    status: 'running',
+  })
+
+  return {
+    batch,
+    enqueuedCount: enqueuedItems.length,
+    skipped,
+    errors,
+    state: buildGmsAutomationState(),
+  }
+}
+
+function refreshRegressionBatchStatuses() {
+  const batches = getGmsRegressionBatches()
+  const runningBatches = batches.filter((b) => b.status === 'running')
+  if (runningBatches.length === 0) return
+
+  const queueByRunId = new Map(getGmsQueueItems().map((q) => [q.runId, q]))
+
+  for (const batch of runningBatches) {
+    const items = (batch.queueRunIds || []).map((id) => queueByRunId.get(id)).filter(Boolean)
+    if (items.length === 0) continue
+
+    const stillActive = items.some((q) => ['running', 'queued', 'needs_check'].includes(q.status))
+    if (!stillActive) {
+      const hadFail = items.some((q) => q.status === 'completed_fail' || q.status === 'dismissed')
+      saveGmsRegressionBatch({
+        ...batch,
+        status: hadFail ? 'completed_with_fail' : 'completed',
+        finishedAt: new Date().toISOString(),
+      })
+
+      const task = getGmsRegressionTaskById(batch.taskId)
+      if (task) {
+        saveGmsRegressionTask({
+          ...task,
+          status: 'completed',
+        })
+      }
+    }
+  }
+}
+
+function buildRegressionTasksView({ cycles = [], queue = [], jiraUrl = 'https://jira.vexere.net' } = {}) {
+  const tasks = getGmsRegressionTasks()
+  const allBatches = getGmsRegressionBatches()
+  const cycleByKey = new Map(cycles.map((c) => [c.cycleKey, c]))
+  const queueByRunId = new Map(queue.map((q) => [q.runId, q]))
+
+  return tasks.map((task) => {
+    const taskCycles = (task.cycleKeys || [])
+      .map((ck) => cycleByKey.get(ck))
+      .filter(Boolean)
+
+    const batches = allBatches.filter((b) => b.taskId === task.id)
+    const latestBatch = batches[0] || null
+
+    // Compute live queue progress for this task (from latest running batch or any active queue item matching task cycles)
+    const activeBatch = batches.find((b) => b.status === 'running') || null
+    let batchProgress = null
+    if (activeBatch) {
+      const items = (activeBatch.queueRunIds || []).map((id) => queueByRunId.get(id)).filter(Boolean)
+      const doneCount = items.filter((q) =>
+        ['completed', 'completed_fail', 'dismissed'].includes(q.status)
+      ).length
+      const runningItem = items.find((q) => q.status === 'running') || null
+      const needsCheckCount = items.filter((q) => q.status === 'needs_check').length
+      batchProgress = {
+        batchId: activeBatch.id,
+        batchType: activeBatch.batchType,
+        totalJobs: items.length,
+        doneJobs: doneCount,
+        needsCheckCount,
+        runningCycleKey: runningItem?.cycleKey || null,
+        runningCaseKey: runningItem?.caseKey || null,
+        startedAt: activeBatch.startedAt,
+      }
+    }
+
+    const totalCases = taskCycles.reduce((s, c) => s + (c.totalCases || 0), 0)
+    const totalPass = taskCycles.reduce((s, c) => s + (c.passCount || 0), 0)
+    const totalFail = taskCycles.reduce((s, c) => s + (c.failCount || 0), 0)
+    const totalBlocked = taskCycles.reduce(
+      (s, c) => s + (c.cases || []).filter((tc) => tc.status === 'Blocked').length,
+      0
+    )
+    const totalNotExecuted = Math.max(0, totalCases - totalPass - totalFail - totalBlocked)
+    const passRate = totalCases > 0 ? Math.round((totalPass / totalCases) * 1000) / 10 : 0
+
+    const failedCases = []
+    for (const c of taskCycles) {
+      for (const tc of c.cases || []) {
+        if (tc.status === 'Fail' || tc.status === 'Blocked') {
+          failedCases.push({
+            cycleKey: c.cycleKey,
+            moduleName: c.displayName || c.name,
+            key: tc.key,
+            title: tc.title || tc.name,
+            status: tc.status,
+            executionId: tc.executionId,
+            passedSteps: tc.passedSteps,
+            totalSteps: tc.totalSteps,
+            comment: tc.comment || '',
+            videoFilename: tc.videoFilename || null,
+          })
+        }
+      }
+    }
+
+    const activeQueueForTask = queue.filter(
+      (q) =>
+        ['running', 'queued', 'needs_check'].includes(q.status) &&
+        (task.cycleKeys || []).includes(q.cycleKey)
+    )
+
+    const linkedValues = Object.values(task.linkedCycles || {})
+    const linkedOkCount = linkedValues.filter((v) => v?.ok).length
+
+    return {
+      ...task,
+      jiraIssueUrl: `${jiraUrl}/browse/${task.issueKey}`,
+      isRunning: activeQueueForTask.length > 0,
+      activeQueueCount: activeQueueForTask.length,
+      batchProgress,
+      latestBatch,
+      batchesCount: batches.length,
+      linkedOkCount,
+      metrics: {
+        totalModules: taskCycles.length,
+        totalCases,
+        totalPass,
+        totalFail,
+        totalBlocked,
+        totalNotExecuted,
+        passRate,
+      },
+      failedCases,
+      modules: taskCycles.map((c) => {
+        const activeQ = activeQueueForTask.find((q) => q.cycleKey === c.cycleKey) || null
+        const blockedInCycle = (c.cases || []).filter((tc) => tc.status === 'Blocked').length
+        return {
+          cycleKey: c.cycleKey,
+          displayName: c.displayName || c.name,
+          moduleLabel: c.moduleLabel,
+          isLocked: c.isLocked,
+          blockedReason: c.blockedReason,
+          jiraCycleUrl: c.jiraCycleUrl,
+          totalCases: c.totalCases,
+          passCount: c.passCount,
+          failCount: c.failCount,
+          blockedCount: blockedInCycle,
+          notExecutedCount: Math.max(0, c.totalCases - c.passCount - c.failCount - blockedInCycle),
+          pipelineId: c.pipelineId,
+          pipelineUrl: c.pipelineUrl,
+          latestRunAt: c.latestRunAt,
+          linkStatus: task.linkedCycles?.[c.cycleKey] || null,
+          activeQueueItem: activeQ,
+        }
+      }),
+    }
+  })
+}
+
+export function buildGmsRegressionTaskReport(taskId) {
+  const task = getGmsRegressionTaskById(taskId)
+  if (!task) throw new Error('Không tìm thấy Task Regression.')
+
+  const state = buildGmsAutomationState()
+  const taskView = (state.regressionTasks || []).find((t) => t.id === taskId)
+  const cycleByKey = new Map((state.cycles || []).map((c) => [c.cycleKey, c]))
+  const selectedCycles = (task.cycleKeys || []).map((ck) => cycleByKey.get(ck)).filter(Boolean)
+
+  let totalDurationMs = 0
+  const moduleBreakdown = selectedCycles.map((c) => {
+    const cases = c.cases || []
+    const passCount = cases.filter((tc) => tc.status === 'Pass').length
+    const failCount = cases.filter((tc) => tc.status === 'Fail').length
+    const blockedCount = cases.filter((tc) => tc.status === 'Blocked').length
+    const notExecutedCount = Math.max(0, cases.length - passCount - failCount - blockedCount)
+    const durationMs = cases.reduce((s, tc) => s + (Number(tc.durationMs) || 0), 0)
+    totalDurationMs += durationMs
+
+    return {
+      cycleKey: c.cycleKey,
+      displayName: c.displayName || c.name,
+      moduleLabel: c.moduleLabel,
+      jiraCycleUrl: c.jiraCycleUrl,
+      pipelineId: c.pipelineId,
+      pipelineUrl: c.pipelineUrl,
+      latestRunAt: c.latestRunAt,
+      totalCases: cases.length,
+      passCount,
+      failCount,
+      blockedCount,
+      notExecutedCount,
+      passRate: cases.length > 0 ? Math.round((passCount / cases.length) * 1000) / 10 : 0,
+      durationMs,
+      cases,
+    }
+  })
+
+  const totalCases = moduleBreakdown.reduce((s, m) => s + m.totalCases, 0)
+  const totalPass = moduleBreakdown.reduce((s, m) => s + m.passCount, 0)
+  const totalFail = moduleBreakdown.reduce((s, m) => s + m.failCount, 0)
+  const totalBlocked = moduleBreakdown.reduce((s, m) => s + m.blockedCount, 0)
+  const totalNotExecuted = moduleBreakdown.reduce((s, m) => s + m.notExecutedCount, 0)
+  const passRate = totalCases > 0 ? Math.round((totalPass / totalCases) * 1000) / 10 : 0
+
+  const issueCases = []
+  for (const mod of moduleBreakdown) {
+    for (const tc of mod.cases) {
+      if (tc.status === 'Fail' || tc.status === 'Blocked') {
+        const failedStep = (tc.steps || []).find((st) => st.status === 'Fail' || st.status === 'Blocked')
+        const reason =
+          failedStep?.actualResult ||
+          tc.comment
+            ?.replace(/^GMS CI Run [^;]+;\s*/i, '')
+            ?.replace(/^pipeline \d+;\s*/i, '')
+            ?.slice(0, 260) ||
+          ''
+        issueCases.push({
+          cycleKey: mod.cycleKey,
+          moduleName: mod.displayName,
+          key: tc.key,
+          title: tc.title || tc.name,
+          status: tc.status,
+          executionId: tc.executionId,
+          passedSteps: tc.passedSteps,
+          totalSteps: tc.totalSteps,
+          reason,
+          videoFilename: tc.videoFilename || null,
+        })
+      }
+    }
+  }
+
+  // Generate default Jira Wiki Markup comment (exact GOP-4602 style)
+  const todayVn = toVietnamDateParts(new Date())?.vnDate || ''
+  const envLabel = task.environment || 'Production'
+  const lines = [
+    `*Báo cáo Auto Regression cập nhật ngày ${todayVn} – môi trường ${envLabel}*`,
+    '',
+    `*Tổng kết:* ${totalCases} testcase (${moduleBreakdown.length} module) — *${totalPass} PASS / ${totalFail} FAIL / ${totalBlocked} BLOCKED*${
+      totalNotExecuted > 0 ? ` / ${totalNotExecuted} CHƯA CHẠY` : ''
+    } (Pass rate: *${passRate}%*).`,
+    '',
+    '*Kết quả theo module:*',
+  ]
+
+  for (const mod of moduleBreakdown) {
+    let statusStr = ''
+    if (mod.failCount === 0 && mod.blockedCount === 0 && mod.notExecutedCount === 0 && mod.totalCases > 0) {
+      statusStr = `${mod.passCount}/${mod.totalCases} PASS`
+    } else {
+      const parts = []
+      if (mod.passCount > 0) parts.push(`${mod.passCount} PASS`)
+      if (mod.failCount > 0) parts.push(`${mod.failCount} FAIL`)
+      if (mod.blockedCount > 0) parts.push(`${mod.blockedCount} BLOCKED`)
+      if (mod.notExecutedCount > 0) parts.push(`${mod.notExecutedCount} CHƯA CHẠY`)
+      statusStr = parts.join(' / ') || '0 testcase'
+    }
+    const pipelinePart =
+      mod.pipelineId && mod.pipelineUrl
+        ? ` — [Pipeline #${mod.pipelineId}|${mod.pipelineUrl}]`
+        : ''
+    lines.push(
+      `* *[${mod.cycleKey} — ${mod.displayName}|${mod.jiraCycleUrl}]:* ${statusStr}${pipelinePart}.`
+    )
+  }
+
+  if (issueCases.length > 0) {
+    lines.push('')
+    lines.push('*Các case Fail / Blocked cần theo dõi:*')
+    for (const ic of issueCases) {
+      const detail = ic.reason ? ` ${ic.reason}` : ` (${ic.title})`
+      lines.push(`* *${ic.key} (${ic.moduleName}) – ${ic.status.toUpperCase()}:*${detail}`)
+    }
+  }
+
+  lines.push('')
+  lines.push(
+    'Kết quả, chi tiết các bước và video evidence đã được đồng bộ trên Jira Zephyr Scale. Báo cáo tính theo *kết quả chạy mới nhất (lần cuối cùng) của từng testcase*, không cộng trùng các lần chạy.'
+  )
+
+  return {
+    task: taskView || task,
+    generatedAt: new Date().toISOString(),
+    isRunning: Boolean(taskView?.isRunning),
+    activeQueueCount: taskView?.activeQueueCount || 0,
+    summary: {
+      totalModules: moduleBreakdown.length,
+      totalCases,
+      totalPass,
+      totalFail,
+      totalBlocked,
+      totalNotExecuted,
+      passRate,
+      totalDurationMs,
+    },
+    modules: moduleBreakdown.map(({ cases, ...rest }) => rest),
+    issueCases,
+    suggestedComment: lines.join('\n'),
+    jiraComments: task.jiraComments || [],
+  }
+}
+
+export async function postGmsRegressionTaskComment(taskId, input = {}) {
+  const task = getGmsRegressionTaskById(taskId)
+  if (!task) throw new Error('Không tìm thấy Task Regression.')
+
+  let commentBody = String(input.commentBody || '').trim()
+  if (!commentBody) {
+    throw new Error('Nội dung comment không được để trống.')
+  }
+
+  let uploadedFilename = ''
+  if (input.attachmentBase64) {
+    const rawBase64 = String(input.attachmentBase64).replace(/^data:image\/\w+;base64,/, '')
+    const buffer = Buffer.from(rawBase64, 'base64')
+    if (buffer.length > 0) {
+      const nowParts = toVietnamDateParts(new Date())
+      const stamp = nowParts
+        ? `${nowParts.year}${String(nowParts.month).padStart(2, '0')}${String(nowParts.day).padStart(2, '0')}`
+        : Date.now()
+      const filename =
+        String(input.attachmentFilename || '').trim() ||
+        `${task.issueKey}-${(task.environment || 'PROD').toUpperCase()}-Auto-Regression-Report-${stamp}.png`
+
+      const form = new FormData()
+      form.append('file', new Blob([buffer], { type: 'image/png' }), filename)
+
+      const uploadRes = await jiraRequest(
+        `/rest/api/2/issue/${encodeURIComponent(task.issueKey)}/attachments`,
+        {
+          method: 'POST',
+          headers: { 'X-Atlassian-Token': 'no-check' },
+          body: form,
+          timeoutMs: 60000,
+        }
+      )
+      const firstAtt = Array.isArray(uploadRes) ? uploadRes[0] : uploadRes
+      uploadedFilename = firstAtt?.filename || filename
+
+      if (!commentBody.includes(`!${uploadedFilename}`)) {
+        commentBody += `\n\n*Hình test report tổng hợp:*\n!${uploadedFilename}|width=1200!`
+      }
+    }
+  }
+
+  const posted = await jiraRequest(
+    `/rest/api/2/issue/${encodeURIComponent(task.issueKey)}/comment`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ body: commentBody }),
+    }
+  )
+
+  const reportNow = buildGmsRegressionTaskReport(taskId)
+  const commentRecord = {
+    commentId: String(posted?.id || ''),
+    postedAt: posted?.created || new Date().toISOString(),
+    author: posted?.author?.displayName || '',
+    attachmentFilename: uploadedFilename,
+    summarySnapshot: reportNow.summary,
+    body: commentBody,
+  }
+
+  const nextComments = [commentRecord, ...(task.jiraComments || [])]
+  const updatedTask = saveGmsRegressionTask({
+    ...task,
+    jiraComments: nextComments,
+  })
+
+  return {
+    ok: true,
+    comment: commentRecord,
+    task: updatedTask,
+    state: buildGmsAutomationState(),
+  }
 }

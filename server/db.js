@@ -190,6 +190,46 @@ try { db.exec('ALTER TABLE its_tickets ADD COLUMN sla_resolution_detail TEXT;');
 try { db.exec("ALTER TABLE issues ADD COLUMN images TEXT DEFAULT '[]';"); } catch (e) { }
 try { db.exec("ALTER TABLE gms_cycle_snapshots ADD COLUMN category TEXT DEFAULT 'regression';"); } catch (e) { }
 try { db.exec('ALTER TABLE gms_cycle_snapshots ADD COLUMN blocked_count INTEGER DEFAULT 0;'); } catch (e) { }
+try { db.exec("ALTER TABLE gms_run_queue ADD COLUMN batch_id TEXT DEFAULT '';"); } catch (e) { }
+try { db.exec('ALTER TABLE gms_run_queue ADD COLUMN continue_on_fail INTEGER DEFAULT 0;'); } catch (e) { }
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS gms_regression_tasks (
+  id TEXT PRIMARY KEY,
+  issue_key TEXT NOT NULL UNIQUE,
+  issue_id TEXT DEFAULT '',
+  summary TEXT NOT NULL,
+  sprint_id INTEGER,
+  sprint_name TEXT DEFAULT '',
+  environment TEXT DEFAULT 'Production',
+  qc_weight REAL DEFAULT 5,
+  start_date TEXT DEFAULT '',
+  end_date TEXT DEFAULT '',
+  labels_json TEXT DEFAULT '[]',
+  cycle_keys_json TEXT DEFAULT '[]',
+  linked_cycles_json TEXT DEFAULT '{}',
+  priority_notes TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  status TEXT DEFAULT 'created',
+  jira_comments_json TEXT DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gms_regression_batches (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  issue_key TEXT NOT NULL,
+  batch_type TEXT DEFAULT 'full',
+  cycle_keys_json TEXT DEFAULT '[]',
+  queue_run_ids_json TEXT DEFAULT '[]',
+  continue_on_fail INTEGER DEFAULT 1,
+  status TEXT DEFAULT 'running',
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gms_reg_batches_task ON gms_regression_batches(task_id, started_at DESC);
+`)
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS gms_run_history (
@@ -1200,10 +1240,10 @@ export function saveGmsQueueItem(item) {
   db.prepare(`
     INSERT INTO gms_run_queue (
       run_id, cycle_key, suite_id, suite_name, case_key, tc_count,
-      pipeline_id, job_id, git_sha, status, warning_msg, synced, created_at, updated_at
+      pipeline_id, job_id, git_sha, status, warning_msg, synced, batch_id, continue_on_fail, created_at, updated_at
     ) VALUES (
       @run_id, @cycle_key, @suite_id, @suite_name, @case_key, @tc_count,
-      @pipeline_id, @job_id, @git_sha, @status, @warning_msg, @synced, @created_at, @updated_at
+      @pipeline_id, @job_id, @git_sha, @status, @warning_msg, @synced, @batch_id, @continue_on_fail, @created_at, @updated_at
     )
     ON CONFLICT(run_id) DO UPDATE SET
       pipeline_id = @pipeline_id,
@@ -1212,6 +1252,8 @@ export function saveGmsQueueItem(item) {
       status = @status,
       warning_msg = @warning_msg,
       synced = @synced,
+      batch_id = COALESCE(NULLIF(@batch_id, ''), batch_id),
+      continue_on_fail = @continue_on_fail,
       updated_at = @updated_at
   `).run({
     run_id: item.runId,
@@ -1226,6 +1268,8 @@ export function saveGmsQueueItem(item) {
     status: item.status || 'queued',
     warning_msg: item.warningMsg || '',
     synced: item.synced ? 1 : 0,
+    batch_id: item.batchId || '',
+    continue_on_fail: item.continueOnFail ? 1 : 0,
     created_at: item.createdAt || now,
     updated_at: now,
   })
@@ -1246,6 +1290,8 @@ export function getGmsQueueItems() {
     status: r.status,
     warningMsg: r.warning_msg,
     synced: Boolean(r.synced),
+    batchId: r.batch_id || '',
+    continueOnFail: Boolean(r.continue_on_fail),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }))
@@ -1366,6 +1412,194 @@ export function getGmsRunHistory({ category = 'regression', cycleKey = '', days 
 
 export function deleteGmsRunHistory(id) {
   return db.prepare('DELETE FROM gms_run_history WHERE id = ?').run(id)
+}
+
+function mapRegressionTaskRow(r) {
+  if (!r) return null
+  const parseJson = (val, fallback) => {
+    try {
+      return val ? JSON.parse(val) : fallback
+    } catch {
+      return fallback
+    }
+  }
+  return {
+    id: r.id,
+    issueKey: r.issue_key,
+    issueId: r.issue_id || '',
+    summary: r.summary,
+    sprintId: r.sprint_id || null,
+    sprintName: r.sprint_name || '',
+    environment: r.environment || 'Production',
+    qcWeight: Number(r.qc_weight) || 5,
+    startDate: r.start_date || '',
+    endDate: r.end_date || '',
+    labels: parseJson(r.labels_json, []),
+    cycleKeys: parseJson(r.cycle_keys_json, []),
+    linkedCycles: parseJson(r.linked_cycles_json, {}),
+    priorityNotes: r.priority_notes || '',
+    description: r.description || '',
+    status: r.status || 'created',
+    jiraComments: parseJson(r.jira_comments_json, []),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }
+}
+
+export function getGmsRegressionTasks() {
+  return db
+    .prepare('SELECT * FROM gms_regression_tasks ORDER BY created_at DESC')
+    .all()
+    .map(mapRegressionTaskRow)
+}
+
+export function getGmsRegressionTaskById(id) {
+  return mapRegressionTaskRow(
+    db.prepare('SELECT * FROM gms_regression_tasks WHERE id = ?').get(id)
+  )
+}
+
+export function getGmsRegressionTaskByIssueKey(issueKey) {
+  return mapRegressionTaskRow(
+    db
+      .prepare('SELECT * FROM gms_regression_tasks WHERE UPPER(issue_key) = UPPER(?)')
+      .get(issueKey)
+  )
+}
+
+export function saveGmsRegressionTask(task) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO gms_regression_tasks (
+      id, issue_key, issue_id, summary, sprint_id, sprint_name,
+      environment, qc_weight, start_date, end_date, labels_json,
+      cycle_keys_json, linked_cycles_json, priority_notes, description,
+      status, jira_comments_json, created_at, updated_at
+    ) VALUES (
+      @id, @issue_key, @issue_id, @summary, @sprint_id, @sprint_name,
+      @environment, @qc_weight, @start_date, @end_date, @labels_json,
+      @cycle_keys_json, @linked_cycles_json, @priority_notes, @description,
+      @status, @jira_comments_json, @created_at, @updated_at
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      issue_key = @issue_key,
+      issue_id = @issue_id,
+      summary = @summary,
+      sprint_id = @sprint_id,
+      sprint_name = @sprint_name,
+      environment = @environment,
+      qc_weight = @qc_weight,
+      start_date = @start_date,
+      end_date = @end_date,
+      labels_json = @labels_json,
+      cycle_keys_json = @cycle_keys_json,
+      linked_cycles_json = @linked_cycles_json,
+      priority_notes = @priority_notes,
+      description = @description,
+      status = @status,
+      jira_comments_json = @jira_comments_json,
+      updated_at = @updated_at
+  `).run({
+    id: task.id,
+    issue_key: String(task.issueKey || '').trim().toUpperCase(),
+    issue_id: String(task.issueId || ''),
+    summary: task.summary || '',
+    sprint_id: task.sprintId ? Number(task.sprintId) : null,
+    sprint_name: task.sprintName || '',
+    environment: task.environment || 'Production',
+    qc_weight: Number(task.qcWeight) || 5,
+    start_date: task.startDate || '',
+    end_date: task.endDate || '',
+    labels_json: JSON.stringify(Array.isArray(task.labels) ? task.labels : []),
+    cycle_keys_json: JSON.stringify(Array.isArray(task.cycleKeys) ? task.cycleKeys : []),
+    linked_cycles_json: JSON.stringify(task.linkedCycles && typeof task.linkedCycles === 'object' ? task.linkedCycles : {}),
+    priority_notes: task.priorityNotes || '',
+    description: task.description || '',
+    status: task.status || 'created',
+    jira_comments_json: JSON.stringify(Array.isArray(task.jiraComments) ? task.jiraComments : []),
+    created_at: task.createdAt || now,
+    updated_at: now,
+  })
+  return getGmsRegressionTaskById(task.id)
+}
+
+export function deleteGmsRegressionTask(id) {
+  db.prepare('DELETE FROM gms_regression_batches WHERE task_id = ?').run(id)
+  return db.prepare('DELETE FROM gms_regression_tasks WHERE id = ?').run(id)
+}
+
+function mapRegressionBatchRow(r) {
+  if (!r) return null
+  const parseJson = (val, fallback) => {
+    try {
+      return val ? JSON.parse(val) : fallback
+    } catch {
+      return fallback
+    }
+  }
+  return {
+    id: r.id,
+    taskId: r.task_id,
+    issueKey: r.issue_key,
+    batchType: r.batch_type || 'full',
+    cycleKeys: parseJson(r.cycle_keys_json, []),
+    queueRunIds: parseJson(r.queue_run_ids_json, []),
+    continueOnFail: Boolean(r.continue_on_fail),
+    status: r.status || 'running',
+    startedAt: r.started_at,
+    finishedAt: r.finished_at || null,
+    updatedAt: r.updated_at,
+  }
+}
+
+export function getGmsRegressionBatches(taskId = null) {
+  if (taskId) {
+    return db
+      .prepare('SELECT * FROM gms_regression_batches WHERE task_id = ? ORDER BY started_at DESC')
+      .all(taskId)
+      .map(mapRegressionBatchRow)
+  }
+  return db
+    .prepare('SELECT * FROM gms_regression_batches ORDER BY started_at DESC LIMIT 100')
+    .all()
+    .map(mapRegressionBatchRow)
+}
+
+export function getGmsRegressionBatchById(batchId) {
+  return mapRegressionBatchRow(
+    db.prepare('SELECT * FROM gms_regression_batches WHERE id = ?').get(batchId)
+  )
+}
+
+export function saveGmsRegressionBatch(batch) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO gms_regression_batches (
+      id, task_id, issue_key, batch_type, cycle_keys_json,
+      queue_run_ids_json, continue_on_fail, status, started_at, finished_at, updated_at
+    ) VALUES (
+      @id, @task_id, @issue_key, @batch_type, @cycle_keys_json,
+      @queue_run_ids_json, @continue_on_fail, @status, @started_at, @finished_at, @updated_at
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      queue_run_ids_json = @queue_run_ids_json,
+      status = @status,
+      finished_at = @finished_at,
+      updated_at = @updated_at
+  `).run({
+    id: batch.id,
+    task_id: batch.taskId,
+    issue_key: String(batch.issueKey || '').trim().toUpperCase(),
+    batch_type: batch.batchType || 'full',
+    cycle_keys_json: JSON.stringify(Array.isArray(batch.cycleKeys) ? batch.cycleKeys : []),
+    queue_run_ids_json: JSON.stringify(Array.isArray(batch.queueRunIds) ? batch.queueRunIds : []),
+    continue_on_fail: batch.continueOnFail === false ? 0 : 1,
+    status: batch.status || 'running',
+    started_at: batch.startedAt || now,
+    finished_at: batch.finishedAt || null,
+    updated_at: now,
+  })
+  return getGmsRegressionBatchById(batch.id)
 }
 
 export default db

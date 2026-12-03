@@ -9,6 +9,8 @@ import {
   ListChecks,
   ShieldCheck,
   BarChart3,
+  ClipboardList,
+  Plus,
 } from 'lucide-react'
 import { api } from '../../lib/api.js'
 import { Skeleton } from '../../components/ui.jsx'
@@ -20,6 +22,9 @@ import GmsTaskList from './GmsTaskList.jsx'
 import GmsStabilityReport from './GmsStabilityReport.jsx'
 import GmsVideoModal from './GmsVideoModal.jsx'
 import GmsConfigModal from './GmsConfigModal.jsx'
+import GmsRegressionTaskPanel from './GmsRegressionTaskPanel.jsx'
+import GmsRegressionTaskModal from './GmsRegressionTaskModal.jsx'
+import GmsRegressionReportModal from './GmsRegressionReportModal.jsx'
 
 export default function GmsAutomationTab() {
   const [data, setData] = useState(null)
@@ -41,6 +46,9 @@ export default function GmsAutomationTab() {
   // Modals
   const [isConfigOpen, setIsConfigOpen] = useState(false)
   const [videoModal, setVideoModal] = useState({ isOpen: false, cycle: null, testCase: null })
+  const [regTaskModal, setRegTaskModal] = useState({ isOpen: false, mode: 'create', task: null })
+  const [regReportModal, setRegReportModal] = useState({ isOpen: false, taskId: null })
+  const [busyTaskAction, setBusyTaskAction] = useState(null) // { taskId, action }
 
   // Toast message
   const [toast, setToast] = useState(null) // { type: 'success' | 'error', text: string }
@@ -303,6 +311,7 @@ export default function GmsAutomationTab() {
 
   const isTaskView = activeSubTab === 'task'
   const isReportView = activeSubTab === 'report'
+  const isRegTasksView = activeSubTab === 'regression_tasks'
 
   const handleSwitchSubTab = (tab) => {
     if (tab === 'regression' || tab === 'task') {
@@ -312,6 +321,116 @@ export default function GmsAutomationTab() {
     setSearch('')
     setStatusFilter('all')
     setExpandedCycles({})
+  }
+
+  // Sprint Regression Task handlers
+  const handleRegressionTaskSaved = (res, savedMode) => {
+    if (res?.state) setData(res.state)
+    const key = res?.task?.issueKey || ''
+    const linkedValues = Object.values(res?.linkedCycles || {})
+    const linkedOk = linkedValues.filter((v) => v?.ok).length
+    if (savedMode === 'create') {
+      showToast(
+        `Đã tạo Task Regression ${key} trên Jira${
+          linkedValues.length > 0 ? ` (gắn ${linkedOk}/${linkedValues.length} cycle)` : ''
+        }!`
+      )
+      setActiveSubTab('regression_tasks')
+    } else if (savedMode === 'link') {
+      showToast(`Đã liên kết Task ${key} vào danh sách Regression!`)
+      setActiveSubTab('regression_tasks')
+    } else {
+      showToast(`Đã cập nhật Task Regression ${key}!`)
+    }
+  }
+
+  const handleRunRegressionTaskBatch = async (taskId, options = {}) => {
+    const actionName = options.mode === 'failed_cases' ? 'run_failed_cases' : 'run_all'
+    setBusyTaskAction({ taskId, action: actionName })
+    try {
+      const res = await api(`/api/gms-automation/regression-tasks/${taskId}/run`, {
+        method: 'POST',
+        body: JSON.stringify(options),
+      })
+      if (res?.error) {
+        if (res.needConfig) setIsConfigOpen(true)
+        showToast(res.error, 'error')
+      } else {
+        if (res?.state) setData(res.state)
+        const skippedMsg =
+          res?.skipped?.length > 0 ? ` (bỏ qua ${res.skipped.length} module tạm khóa)` : ''
+        showToast(
+          `Đã đưa ${res.enqueuedCount} lượt chạy vào hàng chờ GitLab CI${skippedMsg}!`
+        )
+      }
+    } catch (e) {
+      showToast(e.message, 'error')
+    } finally {
+      setBusyTaskAction(null)
+    }
+  }
+
+  const handleSyncRegressionTask = async (taskId) => {
+    setBusyTaskAction({ taskId, action: 'sync' })
+    try {
+      const res = await api(`/api/gms-automation/regression-tasks/${taskId}/sync`, {
+        method: 'POST',
+      })
+      if (res?.error) {
+        showToast(res.error, 'error')
+      } else {
+        if (res?.state) setData(res.state)
+        showToast('Đã đồng bộ kết quả mới nhất từ Jira Zephyr cho Task Regression!')
+      }
+    } catch (e) {
+      showToast(e.message, 'error')
+    } finally {
+      setBusyTaskAction(null)
+    }
+  }
+
+  const handleRelinkRegressionTaskCycles = async (taskId) => {
+    setBusyTaskAction({ taskId, action: 'relink' })
+    try {
+      const res = await api(`/api/gms-automation/regression-tasks/${taskId}/relink`, {
+        method: 'POST',
+      })
+      if (res?.error) {
+        showToast(res.error, 'error')
+      } else {
+        if (res?.state) setData(res.state)
+        const vals = Object.values(res?.linkedCycles || {})
+        const okCount = vals.filter((v) => v?.ok).length
+        showToast(`Đã thử gắn lại cycle lên Jira: ${okCount}/${vals.length} cycle thành công.`)
+      }
+    } catch (e) {
+      showToast(e.message, 'error')
+    } finally {
+      setBusyTaskAction(null)
+    }
+  }
+
+  const handleDeleteRegressionTask = async (task) => {
+    const ok = window.confirm(
+      `Gỡ Task ${task.issueKey} khỏi danh sách theo dõi trên dashboard?\n(Issue trên Jira sẽ không bị xóa)`
+    )
+    if (!ok) return
+    setBusyTaskAction({ taskId: task.id, action: 'delete' })
+    try {
+      const res = await api(`/api/gms-automation/regression-tasks/${task.id}`, {
+        method: 'DELETE',
+      })
+      if (res?.error) {
+        showToast(res.error, 'error')
+      } else {
+        if (res?.state) setData(res.state)
+        showToast(`Đã gỡ ${task.issueKey} khỏi danh sách theo dõi.`)
+      }
+    } catch (e) {
+      showToast(e.message, 'error')
+    } finally {
+      setBusyTaskAction(null)
+    }
   }
 
   const handleExpandAll = (list = []) => {
@@ -335,6 +454,8 @@ export default function GmsAutomationTab() {
 
   const regressionSummary = data?.summary || {}
   const taskSummary = data?.taskAutomation?.summary || {}
+  const regressionTasks = data?.regressionTasks || []
+  const hasRunningRegTask = regressionTasks.some((t) => t.isRunning)
   const config = data?.config || {}
   const activeQueue = data?.activeQueue || []
 
@@ -380,6 +501,31 @@ export default function GmsAutomationTab() {
 
         <button
           type="button"
+          onClick={() => handleSwitchSubTab('regression_tasks')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
+            isRegTasksView
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-neutral-800'
+          }`}
+        >
+          <ClipboardList size={15} />
+          <span>Task Regression (Sprint)</span>
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] tabular-nums ${
+              isRegTasksView
+                ? 'bg-white/20 text-white'
+                : 'bg-gray-100 dark:bg-neutral-800 text-gray-500 dark:text-gray-400'
+            }`}
+          >
+            {hasRunningRegTask && (
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+            )}
+            {regressionTasks.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => handleSwitchSubTab('task')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer ${
             isTaskView
@@ -415,7 +561,7 @@ export default function GmsAutomationTab() {
       </div>
 
       {/* Top Toolbar & Summary Bar (for Regression & Task views) */}
-      {!isReportView && (
+      {!isReportView && !isRegTasksView && (
         <div className="bg-white dark:bg-neutral-900 rounded-2xl border border-gray-200/90 dark:border-neutral-800 shadow-xs p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -454,8 +600,19 @@ export default function GmsAutomationTab() {
             </p>
           </div>
 
-          {/* Right buttons: Sync All + GitLab CI Settings */}
+          {/* Right buttons: Create Regression Task + Sync All + GitLab CI Settings */}
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {!isTaskView && (
+              <button
+                type="button"
+                onClick={() => setRegTaskModal({ isOpen: true, mode: 'create', task: null })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-[13px] font-semibold shadow-xs transition-all cursor-pointer"
+              >
+                <Plus size={14} />
+                <span>Tạo Task Regression</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setIsConfigOpen(true)}
@@ -514,6 +671,25 @@ export default function GmsAutomationTab() {
           jiraUrl={config.jiraUrl}
           repoWebUrl={config.repoWebUrl}
           onToast={showToast}
+        />
+      ) : isRegTasksView ? (
+        <GmsRegressionTaskPanel
+          regressionTasks={regressionTasks}
+          allCycles={data?.cycles || []}
+          busyTaskAction={busyTaskAction}
+          onOpenCreateModal={() => setRegTaskModal({ isOpen: true, mode: 'create', task: null })}
+          onOpenLinkModal={() => setRegTaskModal({ isOpen: true, mode: 'link', task: null })}
+          onOpenEditModal={(task) => setRegTaskModal({ isOpen: true, mode: 'edit', task })}
+          onOpenReportModal={(taskId) => setRegReportModal({ isOpen: true, taskId })}
+          onRunTaskBatch={handleRunRegressionTaskBatch}
+          onSyncTask={handleSyncRegressionTask}
+          onRelinkCycles={handleRelinkRegressionTaskCycles}
+          onDeleteTask={handleDeleteRegressionTask}
+          onRunSingleCycle={(cycleKey) => handleEnqueue(cycleKey, 'ALL')}
+          onRunSingleCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
+          onOpenVideo={(cycle, tc) =>
+            setVideoModal({ isOpen: true, cycle, testCase: tc })
+          }
         />
       ) : isTaskView ? (
         <>
@@ -595,6 +771,39 @@ export default function GmsAutomationTab() {
         isOpen={isConfigOpen}
         onClose={() => setIsConfigOpen(false)}
         onSaved={() => loadState(false)}
+      />
+
+      {/* Sprint Regression Task Create / Link / Edit Modal */}
+      <GmsRegressionTaskModal
+        isOpen={regTaskModal.isOpen}
+        mode={regTaskModal.mode}
+        editingTask={regTaskModal.task}
+        allCycles={data?.cycles || []}
+        jiraUrl={config.jiraUrl}
+        onClose={() => setRegTaskModal({ isOpen: false, mode: 'create', task: null })}
+        onSuccess={handleRegressionTaskSaved}
+      />
+
+      {/* Consolidated Regression Report & Confirmed Jira Comment Modal */}
+      <GmsRegressionReportModal
+        isOpen={regReportModal.isOpen}
+        taskId={regReportModal.taskId}
+        allCycles={data?.cycles || []}
+        onClose={() => setRegReportModal({ isOpen: false, taskId: null })}
+        onSyncTask={(nextState) => {
+          if (nextState) setData(nextState)
+        }}
+        onRerunSingleCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
+        onRerunFailedCases={(taskId) =>
+          handleRunRegressionTaskBatch(taskId, { mode: 'failed_cases', continueOnFail: true })
+        }
+        onOpenVideo={(cycle, tc) =>
+          setVideoModal({ isOpen: true, cycle, testCase: tc })
+        }
+        onCommentPosted={(res) => {
+          if (res?.state) setData(res.state)
+          showToast(`Đã gửi comment báo cáo lên Jira ${res?.task?.issueKey || ''}!`)
+        }}
       />
     </div>
   )
