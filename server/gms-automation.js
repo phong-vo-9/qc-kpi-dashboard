@@ -769,7 +769,7 @@ export async function enqueueGmsRun({
   cycleKey,
   caseKey = 'ALL',
   batchId = '',
-  continueOnFail = false,
+  continueOnFail,
 }) {
   const regressionSuite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
   const taskSuite = regressionSuite ? null : GMS_TASK_CYCLES.find((s) => s.cycleKey === cycleKey)
@@ -820,13 +820,19 @@ export async function enqueueGmsRun({
   const pipelineName =
     caseKey === 'ALL' ? `GMS-${suite.cycleKey}` : `GMS-${suite.cycleKey}-${caseKey}`
 
-  // 1. Create pipeline on GitLab with AUTOMATION_QUEUE_V1=true so test job is created in 'manual' state
+  // 1. Create pipeline on GitLab:
+  //    - GMS Task cycles: omit AUTOMATION_QUEUE_V1=true so test:gms-task-cycle runs with `when: on_success`
+  //      and GitLab natively serializes all queued runs via `resource_group: qc-automation`.
+  //      This allows subsequent cycles to auto-continue on TC Fail AND finish completely even if the user's PC shuts down.
+  //    - Regression cycles: keep AUTOMATION_QUEUE_V1=true (manual gate) for controlled batch orchestration.
   const isTaskSuite = Boolean(taskSuite)
+  const effectiveContinueOnFail =
+    continueOnFail !== undefined ? Boolean(continueOnFail) : isTaskSuite
   const pipelineVariables = isTaskSuite
     ? [
         { key: 'TMS_DASHBOARD_RUN', value: 'true' },
         { key: 'GMS_TASK_DASHBOARD_RUN', value: 'true' },
-        { key: 'AUTOMATION_QUEUE_V1', value: 'true' },
+        { key: 'AUTOMATION_QUEUE_V1', value: 'false' },
         { key: 'TMS_PIPELINE_NAME', value: pipelineName },
         { key: 'GMS_SUITE_KEY', value: suite.ciSuiteId || suite.id },
         { key: 'GMS_TASK_CYCLE_KEY', value: suite.cycleKey },
@@ -879,8 +885,18 @@ export async function enqueueGmsRun({
   let warningMsg = ''
   let jobId = gmsJob?.id || null
 
-  // 3. If no other job is currently running/blocking the queue, play the manual job immediately
-  if (!hasActiveHead) {
+  // 3. Start or queue the job
+  if (isTaskSuite) {
+    // GitLab auto-starts & serializes via resource_group: qc-automation (no manual /play needed)
+    if (hasActiveHead || gmsJob?.status === 'waiting_for_resource') {
+      status = 'queued'
+      warningMsg =
+        'Đang chờ trong hàng đợi GitLab CI (resource_group: qc-automation) — tự chạy tiếp khi có TC Fail và kể cả khi tắt máy.'
+    } else {
+      status = 'running'
+      warningMsg = ''
+    }
+  } else if (!hasActiveHead) {
     if (jobId) {
       try {
         const playedJob = await gitlabFetch(`/jobs/${jobId}/play`, { method: 'POST' })
@@ -916,7 +932,7 @@ export async function enqueueGmsRun({
     warningMsg,
     synced: false,
     batchId: batchId || '',
-    continueOnFail: Boolean(continueOnFail),
+    continueOnFail: effectiveContinueOnFail,
     createdAt: new Date().toISOString(),
   }
 
@@ -955,6 +971,8 @@ export async function recheckGmsQueue(targetRunId = null) {
     return getGmsQueueItems()
   }
 
+  const liveJobStatusByRunId = new Map()
+
   for (const item of activeItems) {
     if (!item.pipelineId) continue
     try {
@@ -969,17 +987,24 @@ export async function recheckGmsQueue(targetRunId = null) {
       const jobStatus = gmsJob?.status || pipeline?.status || ''
       const jobId = gmsJob?.id || item.jobId
       const gitSha = pipeline?.sha || item.gitSha
+      liveJobStatusByRunId.set(item.runId, jobStatus)
 
-      if (['running', 'pending', 'preparing', 'created', 'waiting_for_resource'].includes(jobStatus)) {
+      if (jobStatus === 'waiting_for_resource') {
+        saveGmsQueueItem({
+          ...item,
+          jobId,
+          gitSha,
+          status: 'queued',
+          warningMsg:
+            'Đang chờ trong hàng đợi GitLab CI (resource_group: qc-automation) — tự chạy tiếp kể cả khi tắt máy.',
+        })
+      } else if (['running', 'pending', 'preparing', 'created'].includes(jobStatus)) {
         saveGmsQueueItem({
           ...item,
           jobId,
           gitSha,
           status: 'running',
-          warningMsg:
-            jobStatus === 'waiting_for_resource'
-              ? 'Đang chờ tài nguyên runner (resource_group: qc-automation)...'
-              : '',
+          warningMsg: '',
         })
       } else if (jobStatus === 'manual') {
         // Still manual -> has not been started yet
@@ -1023,7 +1048,7 @@ export async function recheckGmsQueue(targetRunId = null) {
           status: autoContinue ? 'completed_fail' : 'needs_check',
           synced: matched,
           warningMsg: autoContinue
-            ? 'Có TC Fail (đã đồng bộ Jira) — tự động chạy tiếp module kế tiếp trong batch.'
+            ? 'Có TC Fail (đã đồng bộ Jira) — tự động chạy tiếp cycle kế tiếp.'
             : matched
             ? 'Job kết thúc có TC Fail (đã đồng bộ lên Jira). Vui lòng kiểm tra kết quả hoặc kết thúc lượt lỗi.'
             : 'Chưa xác nhận lệnh bắt đầu job hoặc lượt chạy bị gián đoạn; hàng chờ giữ nguyên, không tự gửi lại.',
@@ -1034,25 +1059,46 @@ export async function recheckGmsQueue(targetRunId = null) {
     }
   }
 
-  // Advance queue if no item is currently 'running' or 'needs_check'
+  // Advance manual queue if no item is currently 'running', 'needs_check', or GitLab 'waiting_for_resource'
   const updatedQueue = getGmsQueueItems()
-  const stillBlocking = updatedQueue.some((q) => ['running', 'needs_check'].includes(q.status))
+  const stillBlocking = updatedQueue.some(
+    (q) =>
+      ['running', 'needs_check'].includes(q.status) ||
+      liveJobStatusByRunId.get(q.runId) === 'waiting_for_resource'
+  )
   if (!stillBlocking && cfg.token) {
-    const nextQueued = updatedQueue.find((q) => q.status === 'queued')
-    if (nextQueued && nextQueued.jobId) {
-      try {
-        await gitlabFetch(`/jobs/${nextQueued.jobId}/play`, { method: 'POST' })
-        saveGmsQueueItem({
-          ...nextQueued,
-          status: 'running',
-          warningMsg: '',
-        })
-      } catch {
-        saveGmsQueueItem({
-          ...nextQueued,
-          status: 'needs_check',
-          warningMsg: 'Chưa xác nhận lệnh bắt đầu job; hàng chờ giữ nguyên, không tự gửi lại.',
-        })
+    const nextQueued = updatedQueue.find((q) => {
+      if (q.status !== 'queued' || !q.jobId) return false
+      const liveStatus = liveJobStatusByRunId.get(q.runId)
+      if (liveStatus && liveStatus !== 'manual') return false
+      return true
+    })
+    if (nextQueued) {
+      let liveStatus = liveJobStatusByRunId.get(nextQueued.runId)
+      if (!liveStatus && nextQueued.pipelineId) {
+        try {
+          const jobs = await gitlabFetch(`/pipelines/${nextQueued.pipelineId}/jobs`)
+          const gmsJob = Array.isArray(jobs)
+            ? jobs.find((j) => j.name === 'test:gms-cycle' || j.name === 'test:gms-task-cycle') || jobs[0]
+            : null
+          liveStatus = gmsJob?.status || ''
+        } catch {}
+      }
+      if (liveStatus === 'manual') {
+        try {
+          await gitlabFetch(`/jobs/${nextQueued.jobId}/play`, { method: 'POST' })
+          saveGmsQueueItem({
+            ...nextQueued,
+            status: 'running',
+            warningMsg: '',
+          })
+        } catch {
+          saveGmsQueueItem({
+            ...nextQueued,
+            status: 'needs_check',
+            warningMsg: 'Chưa xác nhận lệnh bắt đầu job; hàng chờ giữ nguyên, không tự gửi lại.',
+          })
+        }
       }
     }
   }
@@ -1072,7 +1118,7 @@ export async function playGmsQueueJob(runId) {
   if (!jobId && item.pipelineId) {
     const jobs = await gitlabFetch(`/pipelines/${item.pipelineId}/jobs`)
     const gmsJob = Array.isArray(jobs)
-      ? jobs.find((j) => j.name === 'test:gms-cycle') || jobs[0]
+      ? jobs.find((j) => j.name === 'test:gms-cycle' || j.name === 'test:gms-task-cycle') || jobs[0]
       : null
     jobId = gmsJob?.id
   }

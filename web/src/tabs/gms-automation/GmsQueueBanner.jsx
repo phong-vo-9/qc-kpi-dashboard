@@ -35,7 +35,9 @@ export default function GmsQueueBanner({
           (isNeedsCheck
             ? 'Chưa xác nhận lệnh bắt đầu job; hàng chờ giữ nguyên, không tự gửi lại.'
             : isRunning
-            ? `Đang thực thi job test:gms-cycle trên GitLab CI/CD (${item.cycleKey}${
+            ? `Đang thực thi job ${
+                String(item.cycleKey || '').startsWith('GMS-') ? 'test:gms-task-cycle' : 'test:gms-cycle'
+              } trên GitLab CI/CD (${item.cycleKey}${
                 item.caseKey && item.caseKey !== 'ALL' ? ' · ' + item.caseKey : ''
               })...`
             : `Đang xếp hàng chờ tới lượt chạy (${item.cycleKey})...`)

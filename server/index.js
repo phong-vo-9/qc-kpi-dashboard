@@ -1766,11 +1766,11 @@ app.post('/api/gms-automation/sync', async (req, res) => {
 // Thêm Cycle hoặc 1 Test Case vào hàng chờ GitLab CI/CD
 app.post('/api/gms-automation/enqueue', async (req, res) => {
   try {
-    const { cycleKey, caseKey = 'ALL' } = req.body || {}
+    const { cycleKey, caseKey = 'ALL', continueOnFail } = req.body || {}
     if (!cycleKey) {
       return res.status(400).json({ error: 'Thiếu mã cycleKey (VD: SSD-C494)' })
     }
-    const item = await enqueueGmsRun({ cycleKey, caseKey })
+    const item = await enqueueGmsRun({ cycleKey, caseKey, continueOnFail })
     res.json({ item, state: buildGmsAutomationState() })
   } catch (e) {
     res.status(e.needConfig ? 400 : 500).json({
