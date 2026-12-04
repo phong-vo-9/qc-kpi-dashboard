@@ -940,6 +940,116 @@ export async function enqueueGmsRun({
   return item
 }
 
+// Enqueue multiple cycles sequentially into GitLab CI queue
+export async function enqueueGmsBatch({
+  cycleKeys = [],
+  continueOnFail = true,
+} = {}) {
+  const normalizedKeys = []
+  const seen = new Set()
+  for (const raw of Array.isArray(cycleKeys) ? cycleKeys : []) {
+    const key = String(raw || '').trim()
+    if (key && !seen.has(key)) {
+      seen.add(key)
+      normalizedKeys.push(key)
+    }
+  }
+
+  if (normalizedKeys.length === 0) {
+    throw new Error('Vui lòng chọn ít nhất 1 task để thêm vào hàng chờ.')
+  }
+
+  const cfg = getGmsGitlabConfig()
+  if (!cfg.token) {
+    const err = new Error(
+      'Chưa cấu hình GitLab API Token để kích hoạt CI/CD. Vui lòng nhập Token trong mục "Cấu hình CI".'
+    )
+    err.needConfig = true
+    throw err
+  }
+
+  const existingQueue = getGmsQueueItems().filter((q) =>
+    ['queued', 'running', 'needs_check'].includes(q.status)
+  )
+  const activeCycleKeys = new Set(existingQueue.map((q) => q.cycleKey))
+  const locksMap = getGmsRegressionLocks()
+
+  const targets = []
+  const skipped = []
+
+  for (const cycleKey of normalizedKeys) {
+    const regressionSuite = GMS_SUITES.find((s) => s.cycleKey === cycleKey)
+    const taskSuite = regressionSuite ? null : GMS_TASK_CYCLES.find((s) => s.cycleKey === cycleKey)
+    const suite = regressionSuite || taskSuite
+
+    if (!suite) {
+      skipped.push({ cycleKey, reason: 'Không tìm thấy cycle trong danh mục GMS' })
+      continue
+    }
+    if (taskSuite && !taskSuite.ciSuiteId) {
+      skipped.push({ cycleKey, reason: 'Chưa sẵn sàng CI PROD' })
+      continue
+    }
+    if (regressionSuite) {
+      const lock = resolveEffectiveRegressionLock(regressionSuite, locksMap)
+      if (lock.isLocked) {
+        skipped.push({ cycleKey, reason: `Đang tạm khóa: ${lock.reason}` })
+        continue
+      }
+    }
+    if (activeCycleKeys.has(cycleKey)) {
+      skipped.push({ cycleKey, reason: 'Đã có lượt chạy trong hàng chờ' })
+      continue
+    }
+
+    targets.push(cycleKey)
+  }
+
+  if (targets.length === 0) {
+    const reasonSummary = skipped
+      .slice(0, 3)
+      .map((s) => `${s.cycleKey} (${s.reason})`)
+      .join(', ')
+    throw new Error(
+      `Không có task hợp lệ nào để thêm vào hàng chờ${reasonSummary ? `: ${reasonSummary}` : ''}.`
+    )
+  }
+
+  const batchId = randomUUID()
+  const enqueued = []
+  const errors = []
+
+  for (const cycleKey of targets) {
+    try {
+      const item = await enqueueGmsRun({
+        cycleKey,
+        caseKey: 'ALL',
+        batchId,
+        continueOnFail,
+      })
+      enqueued.push(item)
+    } catch (e) {
+      if (e.needConfig) throw e
+      errors.push({ cycleKey, error: e.message })
+    }
+  }
+
+  if (enqueued.length === 0) {
+    throw new Error(
+      errors.map((e) => `${e.cycleKey}: ${e.error}`).join(' ; ') ||
+        'Không thể thêm task nào vào hàng chờ CI/CD.'
+    )
+  }
+
+  return {
+    batchId,
+    enqueuedCount: enqueued.length,
+    enqueued,
+    skipped,
+    errors,
+  }
+}
+
 // Recheck a specific queue item or all active queue items against GitLab & Jira
 export async function recheckGmsQueue(targetRunId = null) {
   const cfg = getGmsGitlabConfig()

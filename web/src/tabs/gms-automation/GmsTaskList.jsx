@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Search,
   FolderKanban,
@@ -8,8 +8,58 @@ import {
   ChevronRight,
   X,
   ChevronsUpDown,
+  Check,
+  Minus,
+  ListPlus,
+  Loader2,
 } from 'lucide-react'
 import GmsTaskCard from './GmsTaskCard.jsx'
+
+function isCycleSelectable(cycle) {
+  return Boolean(cycle?.ciReady) && !cycle?.blockedReason && !cycle?.activeQueueItem
+}
+
+function getSelectDisabledReason(cycle) {
+  if (!cycle?.ciReady) return 'Chờ port script CI PROD'
+  if (cycle?.blockedReason) return cycle.blockedReason
+  if (cycle?.activeQueueItem) return 'Task này đang có lượt chạy trong hàng chờ'
+  return ''
+}
+
+function TriCheckbox({
+  checked = false,
+  indeterminate = false,
+  disabled = false,
+  onClick,
+  ariaLabel,
+  title,
+}) {
+  const isActive = checked || indeterminate
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={indeterminate ? 'mixed' : checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={onClick}
+      title={title}
+      className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center shrink-0 transition-all ${
+        disabled
+          ? 'border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-800/80 text-gray-300 dark:text-neutral-600 cursor-not-allowed'
+          : isActive
+          ? 'border-emerald-600 bg-emerald-600 text-white shadow-2xs hover:bg-emerald-700 cursor-pointer'
+          : 'border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 hover:border-emerald-500 dark:hover:border-emerald-500 cursor-pointer'
+      }`}
+    >
+      {indeterminate ? (
+        <Minus size={12} strokeWidth={3} />
+      ) : checked ? (
+        <Check size={12} strokeWidth={3} />
+      ) : null}
+    </button>
+  )
+}
 
 function parseSprintSortScore(sprintName = '') {
   // Parse "GMS 20/10/2026 - 02/11/2026" -> start date timestamp for descending sort
@@ -32,9 +82,11 @@ export default function GmsTaskList({
   onCollapseAll,
   syncingCycleKey = null,
   enqueuingKey = null,
+  enqueuingBatch = false,
   onSyncCycle,
   onEnqueueCycle,
   onEnqueueCase,
+  onEnqueueBatch,
   onOpenVideo,
   jiraUrl,
   repoWebUrl,
@@ -44,6 +96,17 @@ export default function GmsTaskList({
   const [moduleFilter, setModuleFilter] = useState('all')
   const [sprintFilter, setSprintFilter] = useState('all')
   const [collapsedGroups, setCollapsedGroups] = useState({})
+  const [selectedKeys, setSelectedKeys] = useState([])
+
+  // Automatically remove any task that is no longer selectable (e.g. just entered queue)
+  useEffect(() => {
+    const selectableSet = new Set(allCycles.filter(isCycleSelectable).map((c) => c.cycleKey))
+    setSelectedKeys((prev) => {
+      if (prev.length === 0) return prev
+      const next = prev.filter((k) => selectableSet.has(k))
+      return next.length === prev.length ? prev : next
+    })
+  }, [allCycles])
 
   // Filter by search + module + sprint first (to calculate accurate status pill counts)
   const baseFiltered = useMemo(() => {
@@ -161,6 +224,107 @@ export default function GmsTaskList({
 
   const toggleGroupCollapse = (groupId) => {
     setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }))
+  }
+
+  // Selection helpers
+  const selectedSet = useMemo(() => new Set(selectedKeys), [selectedKeys])
+
+  const selectableFiltered = useMemo(
+    () => filteredCycles.filter(isCycleSelectable),
+    [filteredCycles]
+  )
+  const nonSelectableFilteredCount = filteredCycles.length - selectableFiltered.length
+
+  const selectedInFilteredCount = useMemo(
+    () => selectableFiltered.filter((c) => selectedSet.has(c.cycleKey)).length,
+    [selectableFiltered, selectedSet]
+  )
+
+  const allFilteredSelected =
+    selectableFiltered.length > 0 && selectedInFilteredCount === selectableFiltered.length
+  const someFilteredSelected = selectedInFilteredCount > 0 && !allFilteredSelected
+
+  const selectedCycles = useMemo(() => {
+    const byKey = new Map(allCycles.map((c) => [c.cycleKey, c]))
+    return selectedKeys.map((k) => byKey.get(k)).filter(Boolean)
+  }, [allCycles, selectedKeys])
+
+  const totalSelectedCases = useMemo(
+    () => selectedCycles.reduce((sum, c) => sum + (c.totalCases || 0), 0),
+    [selectedCycles]
+  )
+
+  const hiddenSelectedCount = Math.max(0, selectedKeys.length - selectedInFilteredCount)
+
+  const handleToggleSelectOne = (cycleKey) => {
+    setSelectedKeys((prev) =>
+      prev.includes(cycleKey) ? prev.filter((k) => k !== cycleKey) : [...prev, cycleKey]
+    )
+  }
+
+  const handleSelectAllFiltered = () => {
+    const visibleOrderKeys = groups
+      .flatMap((g) => g.items)
+      .filter(isCycleSelectable)
+      .map((c) => c.cycleKey)
+    if (visibleOrderKeys.length === 0) return
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      for (const k of visibleOrderKeys) next.add(k)
+      return Array.from(next)
+    })
+  }
+
+  const handleDeselectAll = () => {
+    setSelectedKeys([])
+  }
+
+  const handleToggleMasterSelect = () => {
+    const visibleKeys = selectableFiltered.map((c) => c.cycleKey)
+    if (visibleKeys.length === 0) return
+    if (allFilteredSelected) {
+      const removeSet = new Set(visibleKeys)
+      setSelectedKeys((prev) => prev.filter((k) => !removeSet.has(k)))
+    } else {
+      handleSelectAllFiltered()
+    }
+  }
+
+  const handleToggleGroupSelect = (groupItems) => {
+    const selectableInGroup = groupItems.filter(isCycleSelectable).map((c) => c.cycleKey)
+    if (selectableInGroup.length === 0) return
+    const allInGroupSelected = selectableInGroup.every((k) => selectedSet.has(k))
+    if (allInGroupSelected) {
+      const removeSet = new Set(selectableInGroup)
+      setSelectedKeys((prev) => prev.filter((k) => !removeSet.has(k)))
+    } else {
+      setSelectedKeys((prev) => {
+        const next = new Set(prev)
+        for (const k of selectableInGroup) next.add(k)
+        return Array.from(next)
+      })
+    }
+  }
+
+  const handleRunSelectedBatch = async () => {
+    if (selectedKeys.length === 0 || enqueuingBatch || !onEnqueueBatch) return
+    // Preserve current displayed top-to-bottom order for visible tasks, then append any hidden selected tasks
+    const visibleOrdered = groups
+      .flatMap((g) => g.items)
+      .map((c) => c.cycleKey)
+      .filter((k) => selectedSet.has(k))
+    const visibleSet = new Set(visibleOrdered)
+    const remainingHidden = selectedKeys.filter((k) => !visibleSet.has(k))
+    const orderedToRun = [...visibleOrdered, ...remainingHidden]
+
+    const res = await onEnqueueBatch(orderedToRun)
+    if (res && !res.error) {
+      const doneKeys = new Set([
+        ...(res.enqueued || []).map((i) => i.cycleKey),
+        ...(res.skipped || []).map((s) => s.cycleKey),
+      ])
+      setSelectedKeys((prev) => prev.filter((k) => !doneKeys.has(k)))
+    }
   }
 
   const filterPills = [
@@ -326,6 +490,115 @@ export default function GmsTaskList({
         </div>
       </div>
 
+      {/* Batch Selection Toolbar */}
+      {filteredCycles.length > 0 && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 transition-colors ${
+            selectedKeys.length > 0
+              ? 'bg-emerald-50/60 dark:bg-emerald-950/25 border-emerald-200/90 dark:border-emerald-800/70'
+              : 'bg-gray-50/90 dark:bg-neutral-800/45 border-gray-200/80 dark:border-neutral-800'
+          }`}
+        >
+          {/* Left: Master checkbox + Select all / Deselect all quick actions */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="inline-flex items-center gap-2">
+              <TriCheckbox
+                checked={allFilteredSelected}
+                indeterminate={someFilteredSelected}
+                disabled={selectableFiltered.length === 0 || enqueuingBatch}
+                onClick={handleToggleMasterSelect}
+                ariaLabel={
+                  allFilteredSelected
+                    ? 'Bỏ chọn tất cả task đang hiển thị'
+                    : 'Chọn tất cả task khả dụng'
+                }
+                title={
+                  selectableFiltered.length === 0
+                    ? 'Không có task khả dụng để chọn'
+                    : allFilteredSelected
+                    ? 'Bỏ chọn tất cả task đang hiển thị'
+                    : 'Chọn tất cả task khả dụng'
+                }
+              />
+              <button
+                type="button"
+                disabled={selectableFiltered.length === 0 || enqueuingBatch}
+                onClick={handleToggleMasterSelect}
+                className="font-semibold text-gray-800 dark:text-gray-200 hover:text-emerald-700 dark:hover:text-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                {allFilteredSelected
+                  ? hasActiveFilters
+                    ? `Đã chọn hết ${selectableFiltered.length} task đang lọc`
+                    : `Đã chọn hết ${selectableFiltered.length} task`
+                  : hasActiveFilters
+                  ? `Chọn tất cả đang lọc (${selectableFiltered.length})`
+                  : `Chọn tất cả (${selectableFiltered.length})`}
+              </button>
+            </div>
+
+            {selectedKeys.length > 0 && (
+              <button
+                type="button"
+                disabled={enqueuingBatch}
+                onClick={handleDeselectAll}
+                className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-gray-600 dark:text-gray-300 bg-white dark:bg-neutral-800 border border-gray-200/90 dark:border-neutral-700 hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-800/70 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                Bỏ chọn tất cả
+              </button>
+            )}
+
+            {nonSelectableFilteredCount > 0 && (
+              <span className="text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">
+                · {nonSelectableFilteredCount} task đang chạy/chờ hoặc chưa mở CI
+              </span>
+            )}
+          </div>
+
+          {/* Right: Selection count + Batch Enqueue CTA */}
+          <div className="flex flex-wrap items-center gap-2.5 sm:justify-end">
+            {selectedKeys.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+                <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                  Đã chọn {selectedKeys.length} task · {totalSelectedCases} TC
+                </span>
+                {hiddenSelectedCount > 0 && (
+                  <span
+                    title="Số task bạn đã chọn nhưng hiện đang ẩn bởi bộ lọc tìm kiếm / module / sprint"
+                    className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
+                  >
+                    +{hiddenSelectedCount} ngoài bộ lọc
+                  </span>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={selectedKeys.length === 0 || enqueuingBatch}
+              onClick={handleRunSelectedBatch}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                selectedKeys.length === 0 || enqueuingBatch
+                  ? 'bg-gray-200 dark:bg-neutral-800 text-gray-400 dark:text-neutral-500 cursor-not-allowed'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs active:scale-[0.99] cursor-pointer'
+              }`}
+            >
+              {enqueuingBatch ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <ListPlus size={14} />
+              )}
+              <span>
+                {enqueuingBatch
+                  ? `Đang thêm ${selectedKeys.length} task vào hàng chờ...`
+                  : selectedKeys.length > 0
+                  ? `Thêm ${selectedKeys.length} task vào hàng chờ`
+                  : 'Thêm vào hàng chờ'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Grouped Task List */}
       {filteredCycles.length === 0 ? (
         <div className="py-14 text-center space-y-2">
@@ -353,6 +626,11 @@ export default function GmsTaskList({
               isExpanded={Boolean(expandedCycles[cycle.cycleKey])}
               isSyncing={syncingCycleKey === cycle.cycleKey}
               enqueuingKey={enqueuingKey}
+              enqueuingBatch={enqueuingBatch}
+              isSelected={selectedSet.has(cycle.cycleKey)}
+              isSelectable={isCycleSelectable(cycle)}
+              selectDisabledReason={getSelectDisabledReason(cycle)}
+              onToggleSelect={handleToggleSelectOne}
               onToggleExpand={onToggleExpand}
               onSyncCycle={onSyncCycle}
               onEnqueueCycle={onEnqueueCycle}
@@ -375,6 +653,11 @@ export default function GmsTaskList({
             const gFailPct = gCases > 0 ? (gFail / gCases) * 100 : 0
             const gBlockedPct = gCases > 0 ? (gBlocked / gCases) * 100 : 0
 
+            const gSelectable = group.items.filter(isCycleSelectable)
+            const gSelectedCount = gSelectable.filter((c) => selectedSet.has(c.cycleKey)).length
+            const gAllSelected = gSelectable.length > 0 && gSelectedCount === gSelectable.length
+            const gSomeSelected = gSelectedCount > 0 && !gAllSelected
+
             const GroupIcon = groupBy === 'module' ? FolderKanban : Calendar
 
             return (
@@ -382,29 +665,58 @@ export default function GmsTaskList({
                 key={group.id}
                 className="rounded-2xl border border-gray-200/80 dark:border-neutral-800 bg-gray-50/50 dark:bg-neutral-950/40 overflow-hidden"
               >
-                {/* Collapsible Group Header */}
-                <button
-                  type="button"
-                  onClick={() => toggleGroupCollapse(group.id)}
-                  className="w-full px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-gray-50/90 dark:bg-neutral-900/70 hover:bg-gray-100/80 dark:hover:bg-neutral-800/70 transition-colors cursor-pointer text-left"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-gray-400 dark:text-gray-500 shrink-0">
-                      {isGroupCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
-                    </span>
-                    <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                      <GroupIcon size={14} />
-                    </span>
-                    <span className="font-bold text-sm text-gray-900 dark:text-gray-100 truncate">
-                      {group.label}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white dark:bg-neutral-800 text-gray-600 dark:text-gray-300 border border-gray-200/80 dark:border-neutral-700 tabular-nums shrink-0">
-                      {group.items.length} task
-                    </span>
+                {/* Collapsible Group Header with Tri-state Select Checkbox */}
+                <div className="w-full px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-gray-50/90 dark:bg-neutral-900/70 hover:bg-gray-100/80 dark:hover:bg-neutral-800/70 transition-colors">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <TriCheckbox
+                      checked={gAllSelected}
+                      indeterminate={gSomeSelected}
+                      disabled={gSelectable.length === 0 || enqueuingBatch}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleToggleGroupSelect(group.items)
+                      }}
+                      ariaLabel={`Chọn tất cả task trong nhóm ${group.label}`}
+                      title={
+                        gSelectable.length === 0
+                          ? 'Không có task khả dụng trong nhóm này'
+                          : gAllSelected
+                          ? `Bỏ chọn tất cả task trong ${group.label}`
+                          : `Chọn tất cả ${gSelectable.length} task khả dụng trong ${group.label}`
+                      }
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => toggleGroupCollapse(group.id)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <span className="text-gray-400 dark:text-gray-500 shrink-0">
+                        {isGroupCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                      </span>
+                      <span className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <GroupIcon size={14} />
+                      </span>
+                      <span className="font-bold text-sm text-gray-900 dark:text-gray-100 truncate">
+                        {group.label}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-white dark:bg-neutral-800 text-gray-600 dark:text-gray-300 border border-gray-200/80 dark:border-neutral-700 tabular-nums shrink-0">
+                        {group.items.length} task
+                      </span>
+                      {gSelectedCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 tabular-nums shrink-0">
+                          {gSelectedCount}/{gSelectable.length} đã chọn
+                        </span>
+                      )}
+                    </button>
                   </div>
 
                   {/* Group Mini KPI & Progress */}
-                  <div className="flex items-center gap-3 pl-9 sm:pl-0 shrink-0 tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroupCollapse(group.id)}
+                    className="flex items-center gap-3 pl-9 sm:pl-0 shrink-0 tabular-nums cursor-pointer"
+                  >
                     <div className="flex items-center gap-2 text-xs font-medium">
                       <span className="text-emerald-700 dark:text-emerald-400">
                         {gPass}/{gCases} Pass
@@ -438,8 +750,8 @@ export default function GmsTaskList({
                         />
                       )}
                     </div>
-                  </div>
-                </button>
+                  </button>
+                </div>
 
                 {/* Group Items */}
                 {!isGroupCollapsed && (
@@ -453,6 +765,11 @@ export default function GmsTaskList({
                         isExpanded={Boolean(expandedCycles[cycle.cycleKey])}
                         isSyncing={syncingCycleKey === cycle.cycleKey}
                         enqueuingKey={enqueuingKey}
+                        enqueuingBatch={enqueuingBatch}
+                        isSelected={selectedSet.has(cycle.cycleKey)}
+                        isSelectable={isCycleSelectable(cycle)}
+                        selectDisabledReason={getSelectDisabledReason(cycle)}
+                        onToggleSelect={handleToggleSelectOne}
                         onToggleExpand={onToggleExpand}
                         onSyncCycle={onSyncCycle}
                         onEnqueueCycle={onEnqueueCycle}
@@ -467,6 +784,65 @@ export default function GmsTaskList({
               </div>
             )
           })}
+        </div>
+      )}
+
+      {/* Sticky Floating Batch Action Bar */}
+      {selectedKeys.length > 0 && (
+        <div className="sticky bottom-4 z-30 pt-1">
+          <div className="rounded-2xl border border-emerald-300/90 dark:border-emerald-700/80 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md shadow-lg shadow-emerald-950/10 dark:shadow-black/50 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-emerald-600 text-white text-xs font-bold tabular-nums shrink-0">
+                {selectedKeys.length}
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-bold text-gray-900 dark:text-gray-100 tabular-nums">
+                  <span>Đã chọn {selectedKeys.length} task</span>
+                  <span className="text-gray-300 dark:text-neutral-700">•</span>
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    {totalSelectedCases} TC
+                  </span>
+                  {hiddenSelectedCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                      +{hiddenSelectedCount} ngoài bộ lọc
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  Các task sẽ được xếp hàng và chạy tuần tự trên GitLab CI (tự tiếp tục khi có TC Fail).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={enqueuingBatch}
+                onClick={handleDeselectAll}
+                className="px-3 py-2 rounded-xl border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                Bỏ chọn tất cả
+              </button>
+
+              <button
+                type="button"
+                disabled={enqueuingBatch}
+                onClick={handleRunSelectedBatch}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-[13px] font-semibold shadow-sm transition-all active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+              >
+                {enqueuingBatch ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <ListPlus size={15} />
+                )}
+                <span>
+                  {enqueuingBatch
+                    ? `Đang thêm ${selectedKeys.length} task vào hàng chờ...`
+                    : `Thêm ${selectedKeys.length} task vào hàng chờ`}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

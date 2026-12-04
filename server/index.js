@@ -17,6 +17,7 @@ import {
   saveGmsGitlabConfig,
   testGitlabConnection,
   enqueueGmsRun,
+  enqueueGmsBatch,
   recheckGmsQueue,
   playGmsQueueJob,
   finishGmsErrorRun,
@@ -1772,6 +1773,23 @@ app.post('/api/gms-automation/enqueue', async (req, res) => {
     }
     const item = await enqueueGmsRun({ cycleKey, caseKey, continueOnFail })
     res.json({ item, state: buildGmsAutomationState() })
+  } catch (e) {
+    res.status(e.needConfig ? 400 : 500).json({
+      error: e.message,
+      needConfig: Boolean(e.needConfig),
+    })
+  }
+})
+
+// Thêm hàng loạt các Cycle đã chọn vào hàng chờ GitLab CI/CD
+app.post('/api/gms-automation/enqueue-batch', async (req, res) => {
+  try {
+    const { cycleKeys = [], continueOnFail = true } = req.body || {}
+    if (!Array.isArray(cycleKeys) || cycleKeys.length === 0) {
+      return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 task để thêm vào hàng chờ.' })
+    }
+    const result = await enqueueGmsBatch({ cycleKeys, continueOnFail })
+    res.json({ ...result, state: buildGmsAutomationState() })
   } catch (e) {
     res.status(e.needConfig ? 400 : 500).json({
       error: e.message,

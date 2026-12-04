@@ -1,4 +1,5 @@
-import { Loader2, Play, RotateCw, AlertTriangle } from 'lucide-react'
+import { useState } from 'react'
+import { Loader2, Play, RotateCw, AlertTriangle, ChevronDown, ChevronUp, Clock } from 'lucide-react'
 import { formatGmsDateTime } from './gms-utils.js'
 
 export default function GmsQueueBanner({
@@ -10,13 +11,33 @@ export default function GmsQueueBanner({
   onPlayJob,
   onScrollToCycle,
 }) {
+  const [showAllQueued, setShowAllQueued] = useState(false)
+
   if (!Array.isArray(activeQueue) || activeQueue.length === 0) {
     return null
   }
 
+  const shouldCollapse = activeQueue.length > 3
+  const priorityItems = activeQueue.filter(
+    (item) => item.status === 'running' || item.status === 'needs_check'
+  )
+  const queuedItems = activeQueue.filter(
+    (item) => item.status !== 'running' && item.status !== 'needs_check'
+  )
+
+  let visibleItems = activeQueue
+  let hiddenQueuedItems = []
+
+  if (shouldCollapse && !showAllQueued) {
+    const extraQueuedSlots = Math.max(1, 2 - priorityItems.length)
+    const visibleQueued = queuedItems.slice(0, extraQueuedSlots)
+    hiddenQueuedItems = queuedItems.slice(extraQueuedSlots)
+    visibleItems = [...priorityItems, ...visibleQueued]
+  }
+
   return (
     <div className="space-y-3">
-      {activeQueue.map((item) => {
+      {visibleItems.map((item) => {
         const isNeedsCheck = item.status === 'needs_check'
         const isRunning = item.status === 'running'
         const isBusy = busyRunId === item.runId
@@ -139,6 +160,61 @@ export default function GmsQueueBanner({
           </div>
         )
       })}
+
+      {/* Collapsible summary bar when many queued items exist */}
+      {shouldCollapse && (hiddenQueuedItems.length > 0 || showAllQueued) && (
+        <div className="bg-amber-50/70 dark:bg-amber-950/25 rounded-xl border border-amber-200/80 dark:border-amber-800/60 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-amber-900 dark:text-amber-200 min-w-0">
+            <Clock size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+            {showAllQueued ? (
+              <span className="font-semibold">
+                Đang hiển thị toàn bộ {activeQueue.length} lượt chạy trong hàng chờ
+              </span>
+            ) : (
+              <>
+                <span className="font-semibold tabular-nums">
+                  Còn {hiddenQueuedItems.length} task khác đang chờ trong hàng chờ:
+                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {hiddenQueuedItems.slice(0, 5).map((q) => (
+                    <button
+                      key={q.runId}
+                      type="button"
+                      onClick={() => onScrollToCycle?.(q.cycleKey)}
+                      className="px-1.5 py-0.5 rounded bg-white/90 dark:bg-neutral-900/80 border border-amber-200/80 dark:border-amber-800/70 font-mono text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:underline cursor-pointer"
+                    >
+                      {q.cycleKey}
+                    </button>
+                  ))}
+                  {hiddenQueuedItems.length > 5 && (
+                    <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 tabular-nums">
+                      +{hiddenQueuedItems.length - 5} nữa
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAllQueued((v) => !v)}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-amber-300/80 dark:border-amber-700/70 bg-white dark:bg-neutral-900 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/50 transition-colors shrink-0 cursor-pointer self-start sm:self-auto"
+          >
+            {showAllQueued ? (
+              <>
+                <ChevronUp size={13} />
+                <span>Thu gọn hàng chờ</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown size={13} />
+                <span>Xem tất cả ({activeQueue.length})</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

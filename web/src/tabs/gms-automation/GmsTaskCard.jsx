@@ -15,6 +15,7 @@ import {
   AlertTriangle,
   Clock,
   GitCommitHorizontal,
+  Check,
 } from 'lucide-react'
 import { formatGmsDateTime } from './gms-utils.js'
 import GmsCycleDetail from './GmsCycleDetail.jsx'
@@ -81,6 +82,11 @@ export default function GmsTaskCard({
   isExpanded = false,
   isSyncing = false,
   enqueuingKey = null,
+  enqueuingBatch = false,
+  isSelected = false,
+  isSelectable = true,
+  selectDisabledReason = '',
+  onToggleSelect,
   onToggleExpand,
   onSyncCycle,
   onEnqueueCycle,
@@ -119,10 +125,12 @@ export default function GmsTaskCard({
   return (
     <div
       id={`gms-cycle-${cycle.cycleKey}`}
-      className={`group relative rounded-xl border transition-all overflow-hidden bg-white dark:bg-neutral-900 ${
-        isExpanded
-          ? 'border-emerald-300/90 dark:border-emerald-800/80 shadow-sm'
-          : 'border-gray-200/90 dark:border-neutral-800 hover:border-gray-300 dark:hover:border-neutral-700 hover:shadow-2xs'
+      className={`group relative rounded-xl border transition-all overflow-hidden ${
+        isSelected
+          ? 'border-emerald-400/90 dark:border-emerald-600/80 bg-emerald-50/35 dark:bg-emerald-950/20 shadow-xs'
+          : isExpanded
+          ? 'border-emerald-300/90 dark:border-emerald-800/80 bg-white dark:bg-neutral-900 shadow-sm'
+          : 'border-gray-200/90 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:border-gray-300 dark:hover:border-neutral-700 hover:shadow-2xs'
       }`}
     >
       {/* Left status accent bar */}
@@ -131,8 +139,40 @@ export default function GmsTaskCard({
       <div className="pl-4 pr-4 py-3.5 sm:pl-5 sm:pr-5">
         {/* Main top row: Task identity on left, Metrics & Actions on right */}
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
-          {/* Left: Expand toggle + Task Key + Task Name + Context Badges */}
-          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+          {/* Left: Select checkbox + Expand toggle + Task Key + Task Name + Context Badges */}
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            {onToggleSelect && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isSelected}
+                aria-label={`Chọn task ${cycle.primaryTaskKey || cycle.cycleKey}`}
+                disabled={!isSelectable || enqueuingBatch}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (isSelectable && !enqueuingBatch) {
+                    onToggleSelect(cycle.cycleKey)
+                  }
+                }}
+                title={
+                  !isSelectable
+                    ? selectDisabledReason || 'Task này hiện không thể thêm vào hàng chờ'
+                    : isSelected
+                    ? 'Bỏ chọn task này'
+                    : 'Chọn task này để thêm vào hàng chờ'
+                }
+                className={`mt-1 w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center shrink-0 transition-all ${
+                  !isSelectable || enqueuingBatch
+                    ? 'border-gray-200 dark:border-neutral-700 bg-gray-100 dark:bg-neutral-800/80 text-gray-300 dark:text-neutral-600 cursor-not-allowed'
+                    : isSelected
+                    ? 'border-emerald-600 bg-emerald-600 text-white shadow-2xs hover:bg-emerald-700 cursor-pointer'
+                    : 'border-gray-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 hover:border-emerald-500 dark:hover:border-emerald-500 cursor-pointer'
+                }`}
+              >
+                {isSelected && <Check size={12} strokeWidth={3} />}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onToggleExpand?.(cycle.cycleKey)}
@@ -279,7 +319,7 @@ export default function GmsTaskCard({
 
             <button
               type="button"
-              disabled={isBlocked || hasActiveQueue || isEnqueuing}
+              disabled={isBlocked || hasActiveQueue || isEnqueuing || enqueuingBatch}
               onClick={() => onEnqueueCycle?.(cycle.cycleKey)}
               title={
                 isBlocked
@@ -320,7 +360,7 @@ export default function GmsTaskCard({
         <div
           onClick={() => onToggleExpand?.(cycle.cycleKey)}
           title="Bấm để xem/ẩn chi tiết các Test Cases"
-          className="mt-3 ml-8 h-2 rounded-full bg-gray-100 dark:bg-neutral-800 overflow-hidden flex cursor-pointer"
+          className={`mt-3 ${onToggleSelect ? 'ml-[52px]' : 'ml-8'} h-2 rounded-full bg-gray-100 dark:bg-neutral-800 overflow-hidden flex cursor-pointer`}
         >
           {passPct > 0 && (
             <div
@@ -346,7 +386,7 @@ export default function GmsTaskCard({
         </div>
 
         {/* Footer metadata */}
-        <div className="mt-2 ml-8 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">
+        <div className={`mt-2 ${onToggleSelect ? 'ml-[52px]' : 'ml-8'} flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-gray-500 dark:text-gray-400 tabular-nums`}>
           <span>
             Đồng bộ · {cycle.savedAt ? formatGmsDateTime(cycle.savedAt) : 'Chưa đồng bộ'}
           </span>

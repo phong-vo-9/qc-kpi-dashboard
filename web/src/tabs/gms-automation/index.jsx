@@ -35,6 +35,7 @@ export default function GmsAutomationTab() {
   const [syncingCycleKey, setSyncingCycleKey] = useState(null)
   const [lockingCycleKey, setLockingCycleKey] = useState(null)
   const [enqueuingKey, setEnqueuingKey] = useState(null)
+  const [enqueuingBatch, setEnqueuingBatch] = useState(false)
   const [busyRunId, setBusyRunId] = useState(null)
   const autoSyncedTasksRef = useRef(false)
 
@@ -219,6 +220,44 @@ export default function GmsAutomationTab() {
       showToast(e.message, 'error')
     } finally {
       setEnqueuingKey(null)
+    }
+  }
+
+  // Enqueue multiple selected task cycles in batch
+  const handleEnqueueBatch = async (cycleKeys = []) => {
+    if (!Array.isArray(cycleKeys) || cycleKeys.length === 0) return null
+    setEnqueuingBatch(true)
+    try {
+      const res = await api('/api/gms-automation/enqueue-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycleKeys, continueOnFail: true }),
+      })
+      if (res?.error) {
+        if (res.needConfig) {
+          setIsConfigOpen(true)
+        }
+        showToast(res.error, 'error')
+        return null
+      }
+      if (res?.state) setData(res.state)
+      const count = res?.enqueuedCount || res?.enqueued?.length || 0
+      const skippedCount = res?.skipped?.length || 0
+      const errorCount = res?.errors?.length || 0
+      const notes = []
+      if (skippedCount > 0) notes.push(`bỏ qua ${skippedCount} task`)
+      if (errorCount > 0) notes.push(`${errorCount} task lỗi`)
+      const suffix = notes.length > 0 ? ` (${notes.join(', ')})` : ''
+      showToast(
+        `Đã thêm ${count} task vào hàng chờ GitLab CI${suffix}!`,
+        errorCount > 0 && count === 0 ? 'error' : 'success'
+      )
+      return res
+    } catch (e) {
+      showToast(e.message, 'error')
+      return null
+    } finally {
+      setEnqueuingBatch(false)
     }
   }
 
@@ -713,10 +752,12 @@ export default function GmsAutomationTab() {
             syncingCycleKey={syncingCycleKey}
             lockingCycleKey={lockingCycleKey}
             enqueuingKey={enqueuingKey}
+            enqueuingBatch={enqueuingBatch}
             onSyncCycle={handleSyncCycle}
             onToggleLock={handleToggleLock}
             onEnqueueCycle={(cycleKey) => handleEnqueue(cycleKey, 'ALL')}
             onEnqueueCase={(cycleKey, tcKey) => handleEnqueue(cycleKey, tcKey)}
+            onEnqueueBatch={handleEnqueueBatch}
             onOpenVideo={(cycle, tc) =>
               setVideoModal({ isOpen: true, cycle, testCase: tc })
             }
