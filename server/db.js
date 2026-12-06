@@ -261,6 +261,13 @@ CREATE INDEX IF NOT EXISTS idx_gms_run_history_cycle ON gms_run_history(cycle_ke
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gms_run_history_dedup ON gms_run_history(dedup_key);
 `)
 
+try { db.exec("ALTER TABLE gms_run_history ADD COLUMN run_scope TEXT DEFAULT 'full';"); } catch (e) { }
+try { db.exec('ALTER TABLE gms_run_history ADD COLUMN executed_in_run INTEGER DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE gms_run_history ADD COLUMN run_pass_count INTEGER DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE gms_run_history ADD COLUMN run_fail_count INTEGER DEFAULT 0;'); } catch (e) { }
+try { db.exec('ALTER TABLE gms_run_history ADD COLUMN run_blocked_count INTEGER DEFAULT 0;'); } catch (e) { }
+try { db.exec("ALTER TABLE gms_run_history ADD COLUMN case_outcomes_json TEXT DEFAULT '[]';"); } catch (e) { }
+
 const ISSUE_COLUMNS = 'key,summary,status,priority,assignee,assignedQC,qcWeight,storyPoints,environment,labels,project,component,created,updated,duedate,bugCount,sprint,type,enddate,reporter,linkedTask,planSeconds,loggedSeconds,epic,epicName,severity'
 const ISSUE_VALUES = '@key,@summary,@status,@priority,@assignee,@assignedQC,@qcWeight,@storyPoints,@environment,@labels,@project,@component,@created,@updated,@duedate,@bugCount,@sprint,@type,@enddate,@reporter,@linkedTask,@planSeconds,@loggedSeconds,@epic,@epicName,@severity'
 
@@ -1303,6 +1310,10 @@ export function deleteGmsQueueItem(runId) {
 
 export function recordGmsRunHistory(entry) {
   const now = new Date().toISOString()
+  const passCount = Number(entry.passCount) || 0
+  const failCount = Number(entry.failCount) || 0
+  const blockedCount = Number(entry.blockedCount) || 0
+  const defaultExecuted = passCount + failCount + blockedCount
   const info = db
     .prepare(
       `
@@ -1310,12 +1321,14 @@ export function recordGmsRunHistory(entry) {
         id, category, cycle_key, suite_name, module_label, task_key,
         trigger_source, run_id, pipeline_id, git_sha,
         pass_count, fail_count, blocked_count, not_executed_count, total_cases, pass_rate,
-        duration_ms, failed_cases_json, note, run_at, recorded_at, dedup_key
+        duration_ms, failed_cases_json, note, run_at, recorded_at, dedup_key,
+        run_scope, executed_in_run, run_pass_count, run_fail_count, run_blocked_count, case_outcomes_json
       ) VALUES (
         @id, @category, @cycle_key, @suite_name, @module_label, @task_key,
         @trigger_source, @run_id, @pipeline_id, @git_sha,
         @pass_count, @fail_count, @blocked_count, @not_executed_count, @total_cases, @pass_rate,
-        @duration_ms, @failed_cases_json, @note, @run_at, @recorded_at, @dedup_key
+        @duration_ms, @failed_cases_json, @note, @run_at, @recorded_at, @dedup_key,
+        @run_scope, @executed_in_run, @run_pass_count, @run_fail_count, @run_blocked_count, @case_outcomes_json
       )
       ON CONFLICT(dedup_key) DO NOTHING
     `
@@ -1331,9 +1344,9 @@ export function recordGmsRunHistory(entry) {
       run_id: entry.runId || '',
       pipeline_id: entry.pipelineId ? Number(entry.pipelineId) : null,
       git_sha: entry.gitSha || '',
-      pass_count: Number(entry.passCount) || 0,
-      fail_count: Number(entry.failCount) || 0,
-      blocked_count: Number(entry.blockedCount) || 0,
+      pass_count: passCount,
+      fail_count: failCount,
+      blocked_count: blockedCount,
       not_executed_count: Number(entry.notExecutedCount) || 0,
       total_cases: Number(entry.totalCases) || 0,
       pass_rate: Number(entry.passRate) || 0,
@@ -1346,11 +1359,71 @@ export function recordGmsRunHistory(entry) {
       run_at: entry.runAt || now,
       recorded_at: entry.recordedAt || now,
       dedup_key: entry.dedupKey || null,
+      run_scope: entry.runScope || 'full',
+      executed_in_run:
+        entry.executedInRun !== undefined && entry.executedInRun !== null
+          ? Number(entry.executedInRun) || 0
+          : defaultExecuted,
+      run_pass_count:
+        entry.runPassCount !== undefined && entry.runPassCount !== null
+          ? Number(entry.runPassCount) || 0
+          : passCount,
+      run_fail_count:
+        entry.runFailCount !== undefined && entry.runFailCount !== null
+          ? Number(entry.runFailCount) || 0
+          : failCount,
+      run_blocked_count:
+        entry.runBlockedCount !== undefined && entry.runBlockedCount !== null
+          ? Number(entry.runBlockedCount) || 0
+          : blockedCount,
+      case_outcomes_json:
+        typeof entry.caseOutcomes === 'string'
+          ? entry.caseOutcomes
+          : JSON.stringify(entry.caseOutcomes || []),
     })
   return { inserted: info.changes > 0, id: entry.id }
 }
 
-export function getGmsRunHistory({ category = 'regression', cycleKey = '', days = 30, limit = 500 } = {}) {
+export function updateGmsRunHistoryRows(updates = []) {
+  if (!Array.isArray(updates) || updates.length === 0) return 0
+  const stmt = db.prepare(`
+    UPDATE gms_run_history
+    SET pass_rate = @pass_rate,
+        run_scope = @run_scope,
+        executed_in_run = @executed_in_run,
+        run_pass_count = @run_pass_count,
+        run_fail_count = @run_fail_count,
+        run_blocked_count = @run_blocked_count
+    WHERE id = @id
+  `)
+  const tx = db.transaction((items) => {
+    let changed = 0
+    for (const u of items) {
+      const res = stmt.run({
+        id: u.id,
+        pass_rate: Number(u.passRate) || 0,
+        run_scope: u.runScope || 'full',
+        executed_in_run: Number(u.executedInRun) || 0,
+        run_pass_count: Number(u.runPassCount) || 0,
+        run_fail_count: Number(u.runFailCount) || 0,
+        run_blocked_count: Number(u.runBlockedCount) || 0,
+      })
+      changed += res.changes
+    }
+    return changed
+  })
+  return tx(updates)
+}
+
+export function getGmsRunHistory({
+  category = 'regression',
+  cycleKey = '',
+  days = 30,
+  fromMs = null,
+  toMs = null,
+  includeManual = true,
+  limit = 1000,
+} = {}) {
   const conditions = ['category = ?']
   const params = [category === 'task' ? 'task' : 'regression']
 
@@ -1359,22 +1432,16 @@ export function getGmsRunHistory({ category = 'regression', cycleKey = '', days 
     params.push(cycleKey)
   }
 
-  const daysNum = Number(days)
-  if (daysNum > 0) {
-    const cutoff = new Date(Date.now() - daysNum * 24 * 60 * 60 * 1000).toISOString()
-    conditions.push('COALESCE(run_at, recorded_at) >= ?')
-    params.push(cutoff)
+  if (!includeManual) {
+    conditions.push("trigger_source != 'manual_snapshot'")
   }
 
   const sql = `
     SELECT * FROM gms_run_history
     WHERE ${conditions.join(' AND ')}
-    ORDER BY COALESCE(run_at, recorded_at) DESC, recorded_at DESC
-    LIMIT ?
   `
-  params.push(Math.max(1, Math.min(2000, Number(limit) || 500)))
 
-  return db
+  const rows = db
     .prepare(sql)
     .all(...params)
     .map((r) => {
@@ -1384,6 +1451,21 @@ export function getGmsRunHistory({ category = 'regression', cycleKey = '', days 
       } catch {
         failedCases = []
       }
+      let caseOutcomes = []
+      try {
+        caseOutcomes = r.case_outcomes_json ? JSON.parse(r.case_outcomes_json) : []
+      } catch {
+        caseOutcomes = []
+      }
+      const runAt = r.run_at || r.recorded_at
+      const runAtMs = Date.parse(runAt || '') || Date.parse(r.recorded_at || '') || 0
+      const passCount = Number(r.pass_count) || 0
+      const failCount = Number(r.fail_count) || 0
+      const blockedCount = Number(r.blocked_count) || 0
+      const executedCount = passCount + failCount + blockedCount
+      const passRateByExecuted =
+        executedCount > 0 ? Math.round((passCount / executedCount) * 1000) / 10 : 0
+
       return {
         id: r.id,
         category: r.category,
@@ -1395,19 +1477,48 @@ export function getGmsRunHistory({ category = 'regression', cycleKey = '', days 
         runId: r.run_id,
         pipelineId: r.pipeline_id,
         gitSha: r.git_sha,
-        passCount: r.pass_count,
-        failCount: r.fail_count,
-        blockedCount: r.blocked_count || 0,
-        notExecutedCount: r.not_executed_count,
-        totalCases: r.total_cases,
-        passRate: r.pass_rate,
-        durationMs: r.duration_ms || 0,
+        passCount,
+        failCount,
+        blockedCount,
+        notExecutedCount: Number(r.not_executed_count) || 0,
+        totalCases: Number(r.total_cases) || 0,
+        executedCount,
+        passRate: passRateByExecuted,
+        durationMs: Number(r.duration_ms) || 0,
         failedCases,
+        caseOutcomes,
+        runScope: r.run_scope || 'full',
+        executedInRun: Number(r.executed_in_run) || 0,
+        runPassCount: Number(r.run_pass_count) || 0,
+        runFailCount: Number(r.run_fail_count) || 0,
+        runBlockedCount: Number(r.run_blocked_count) || 0,
         note: r.note || '',
-        runAt: r.run_at || r.recorded_at,
+        runAt,
+        runAtMs,
         recordedAt: r.recorded_at,
       }
     })
+
+  let effectiveFromMs = Number.isFinite(fromMs) ? fromMs : null
+  const effectiveToMs = Number.isFinite(toMs) ? toMs : null
+  const daysNum = Number(days)
+  if (effectiveFromMs === null && effectiveToMs === null && daysNum > 0) {
+    effectiveFromMs = Date.now() - daysNum * 24 * 60 * 60 * 1000
+  }
+
+  const filtered = rows.filter((r) => {
+    if (effectiveFromMs !== null && r.runAtMs < effectiveFromMs) return false
+    if (effectiveToMs !== null && r.runAtMs > effectiveToMs) return false
+    return true
+  })
+
+  filtered.sort((a, b) => {
+    if (b.runAtMs !== a.runAtMs) return b.runAtMs - a.runAtMs
+    return String(b.recordedAt || '').localeCompare(String(a.recordedAt || ''))
+  })
+
+  const maxLimit = Math.max(1, Math.min(3000, Number(limit) || 1000))
+  return filtered.slice(0, maxLimit)
 }
 
 export function deleteGmsRunHistory(id) {

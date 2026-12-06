@@ -18,9 +18,15 @@ export default function GmsRegressionSummaryCards({
   const totalCases = summary.totalCases || 0
   const totalPass = summary.totalPass || 0
   const totalFail = summary.totalFail || 0
+  const totalBlocked = summary.totalBlocked || 0
+  const totalExecuted =
+    summary.totalExecuted ?? totalPass + totalFail + totalBlocked
   const totalNotExecuted = summary.totalNotExecuted || 0
   const totalBlockedSuites = summary.totalBlockedSuites || 0
   const passRate = summary.passRate || 0
+  const executionCoverage =
+    summary.executionCoverage ??
+    (totalCases > 0 ? Math.round((totalExecuted / totalCases) * 1000) / 10 : 0)
   const moduleCount = Array.isArray(summary.modules) ? summary.modules.length : 5
 
   const handleToggleFilter = (target) => {
@@ -75,26 +81,45 @@ export default function GmsRegressionSummaryCards({
       >
         <div className="flex items-center justify-between gap-2 mb-2">
           <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-            Tỷ lệ Pass
+            Tỷ lệ Pass (trên TC đã chạy)
           </span>
           <span className="w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <CheckCircle2 size={15} />
           </span>
         </div>
         <div className="flex items-baseline gap-2 tabular-nums">
-          <span className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+          <span
+            className={`text-2xl font-bold ${
+              passRate >= 95
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : passRate >= 80
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-red-600 dark:text-red-400'
+            }`}
+          >
             {passRate}%
           </span>
           <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-            {totalPass}/{totalCases} TC Pass
+            {totalPass}/{totalExecuted} TC đã chạy
           </span>
         </div>
-        <div className="mt-2.5 h-1.5 w-full rounded-full bg-gray-100 dark:bg-neutral-800 overflow-hidden">
+        <div className="mt-2 h-1.5 w-full rounded-full bg-gray-100 dark:bg-neutral-800 overflow-hidden">
           <div
-            className="h-full bg-emerald-500 rounded-full transition-all duration-500"
-            style={{ width: `${passRate}%` }}
+            className={`h-full rounded-full transition-all duration-500 ${
+              passRate >= 95
+                ? 'bg-emerald-500'
+                : passRate >= 80
+                ? 'bg-amber-500'
+                : 'bg-red-500'
+            }`}
+            style={{ width: `${Math.min(100, passRate)}%` }}
           />
         </div>
+        {totalNotExecuted > 0 && (
+          <div className="mt-1 text-[10px] text-gray-400 dark:text-gray-500 tabular-nums">
+            Độ phủ chạy: {executionCoverage}% ({totalExecuted}/{totalCases} TC)
+          </div>
+        )}
       </button>
 
       {/* Card 3: Fail & Blocked Suites */}

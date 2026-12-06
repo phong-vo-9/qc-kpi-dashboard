@@ -12,6 +12,7 @@ import {
   getGmsQueueItems,
   deleteGmsQueueItem,
   recordGmsRunHistory,
+  updateGmsRunHistoryRows,
   getGmsRunHistory,
   deleteGmsRunHistory,
   getGmsRegressionTasks,
@@ -23,6 +24,15 @@ import {
   getGmsRegressionBatchById,
   saveGmsRegressionBatch,
 } from './db.js'
+import {
+  TARGET_STABILITY_RATE,
+  calcRate,
+  toVietnamDateKey,
+  parseVietnamDateBounds,
+  groupRunsIntoSessions,
+  aggregateReportData,
+  computePeriodDeltas,
+} from './gms-stability-engine.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const GMS_SUITES = JSON.parse(readFileSync(join(__dirname, 'gms-suites.json'), 'utf8'))
@@ -1287,8 +1297,13 @@ export function buildGmsAutomationState() {
 
     const passCount = snap ? snap.passCount : 0
     const failCount = snap ? snap.failCount : 0
+    const blockedCount = snap
+      ? Number(snap.blockedCount) || (snap.cases || []).filter((c) => c.status === 'Blocked').length
+      : 0
     const totalCases = suite.cases.length
-    const notExecutedCount = snap ? snap.notExecutedCount : totalCases
+    const notExecutedCount = snap
+      ? Math.max(0, totalCases - passCount - failCount - blockedCount)
+      : totalCases
 
     let statusNote = snap?.statusNote || ''
     if (lock.isLocked) {
@@ -1352,6 +1367,7 @@ export function buildGmsAutomationState() {
       jiraCycleUrl: `${jiraEnv.url}/secure/Tests.jspa#/testPlayer/${suite.cycleKey}`,
       passCount,
       failCount,
+      blockedCount,
       notExecutedCount,
       totalCases,
       pipelineId: effectivePipelineId,
@@ -1378,6 +1394,8 @@ export function buildGmsAutomationState() {
   const totalCases = activeRegressionCycles.reduce((sum, c) => sum + c.totalCases, 0)
   const totalPass = activeRegressionCycles.reduce((sum, c) => sum + c.passCount, 0)
   const totalFail = activeRegressionCycles.reduce((sum, c) => sum + c.failCount, 0)
+  const totalBlocked = activeRegressionCycles.reduce((sum, c) => sum + (c.blockedCount || 0), 0)
+  const totalExecuted = totalPass + totalFail + totalBlocked
   const totalNotExecuted = activeRegressionCycles.reduce((sum, c) => sum + c.notExecutedCount, 0)
   const totalBlockedSuites = cycles.filter((c) => c.isLocked).length
 
@@ -1495,6 +1513,7 @@ export function buildGmsAutomationState() {
   const taskTotalPass = taskCycles.reduce((sum, c) => sum + c.passCount, 0)
   const taskTotalFail = taskCycles.reduce((sum, c) => sum + c.failCount, 0)
   const taskTotalBlocked = taskCycles.reduce((sum, c) => sum + c.blockedCount, 0)
+  const taskTotalExecuted = taskTotalPass + taskTotalFail + taskTotalBlocked
   const taskTotalNotExecuted = taskCycles.reduce((sum, c) => sum + c.notExecutedCount, 0)
 
   const moduleMap = new Map()
@@ -1533,9 +1552,12 @@ export function buildGmsAutomationState() {
       totalCases,
       totalPass,
       totalFail,
+      totalBlocked,
+      totalExecuted,
       totalNotExecuted,
       totalBlockedSuites,
-      passRate: totalCases > 0 ? Math.round((totalPass / totalCases) * 100) : 0,
+      passRate: calcRate(totalPass, totalExecuted),
+      executionCoverage: calcRate(totalExecuted, totalCases),
       lastSync,
       modules: regressionModules,
     },
@@ -1560,8 +1582,10 @@ export function buildGmsAutomationState() {
         totalPass: taskTotalPass,
         totalFail: taskTotalFail,
         totalBlocked: taskTotalBlocked,
+        totalExecuted: taskTotalExecuted,
         totalNotExecuted: taskTotalNotExecuted,
-        passRate: taskTotalCases > 0 ? Math.round((taskTotalPass / taskTotalCases) * 100) : 0,
+        passRate: calcRate(taskTotalPass, taskTotalExecuted),
+        executionCoverage: calcRate(taskTotalExecuted, taskTotalCases),
         lastSync: taskLastSync,
         modules: taskModules,
         sprints: taskSprints,
@@ -1574,6 +1598,18 @@ export function buildGmsAutomationState() {
 
 // ─── Run History & Stability Report (Separated: regression vs task) ─────────
 
+function extractCaseFailureReason(c) {
+  if (!c) return ''
+  const failedStep = (c.steps || []).find(
+    (st) => st.status === 'Fail' || st.status === 'Blocked'
+  )
+  if (failedStep?.actualResult) return String(failedStep.actualResult).slice(0, 260)
+  return String(c.comment || '')
+    .replace(/^GMS CI Run [^;]+;\s*/i, '')
+    .replace(/^pipeline \d+;\s*/i, '')
+    .slice(0, 260)
+}
+
 function buildHistoryEntryFromSnapshot(suite, snap, isTask, triggerSource = 'sync_detected', note = '') {
   const cases = Array.isArray(snap?.cases) ? snap.cases : []
   const passCount = Number(snap?.passCount) || 0
@@ -1584,8 +1620,64 @@ function buildHistoryEntryFromSnapshot(suite, snap, isTask, triggerSource = 'syn
   const executed = passCount + failCount + blockedCount
   if (executed === 0 && triggerSource !== 'manual_snapshot') return null
 
-  const passRate = totalCases > 0 ? Math.round((passCount / totalCases) * 1000) / 10 : 0
-  const durationMs = cases.reduce((s, c) => s + (Number(c.durationMs) || 0), 0)
+  // New formula: Pass / Executed (excludes Not Executed)
+  const passRate = calcRate(passCount, executed)
+
+  const pipelineId = snap?.pipelineId || null
+  // Identify which TCs actually ran in this latest pipeline / runId to prevent rerun double-counting
+  const executedCases = cases.filter((c) => ['Pass', 'Fail', 'Blocked'].includes(c.status))
+  const sortedExecuted = [...executedCases].sort((a, b) => {
+    const tA = Date.parse(a.endedAt || a.startedAt || '') || 0
+    const tB = Date.parse(b.endedAt || b.startedAt || '') || 0
+    if (tB !== tA) return tB - tA
+    return (b.pipelineId || 0) - (a.pipelineId || 0)
+  })
+  const latestCase = sortedExecuted[0] || null
+  const runId = latestCase?.runId || cases.find((c) => c.runId)?.runId || ''
+
+  let inRunCases = []
+  if (pipelineId) {
+    inRunCases = executedCases.filter((c) => Number(c.pipelineId) === Number(pipelineId))
+  }
+  if (inRunCases.length === 0 && latestCase?.runId) {
+    inRunCases = executedCases.filter((c) => c.runId === latestCase.runId)
+  }
+  if (inRunCases.length === 0 && latestCase?.runTag) {
+    inRunCases = executedCases.filter((c) => c.runTag === latestCase.runTag)
+  }
+
+  let queueItemForPipeline = null
+  if (pipelineId) {
+    try {
+      queueItemForPipeline = getGmsQueueItems().find(
+        (q) => Number(q.pipelineId) === Number(pipelineId) && q.cycleKey === suite.cycleKey
+      )
+    } catch {}
+  }
+
+  let runScope = 'full'
+  if (triggerSource === 'manual_snapshot') {
+    runScope = 'snapshot'
+  } else if (queueItemForPipeline && queueItemForPipeline.caseKey && queueItemForPipeline.caseKey !== 'ALL') {
+    runScope = 'rerun_case'
+    const matchedSingle = executedCases.filter((c) => c.key === queueItemForPipeline.caseKey)
+    if (matchedSingle.length > 0) inRunCases = matchedSingle
+  } else if (inRunCases.length > 0 && inRunCases.length < executed) {
+    runScope = inRunCases.length === 1 ? 'rerun_case' : 'partial'
+  }
+
+  const inRunKeySet = new Set(inRunCases.map((c) => c.key))
+  const isPartial = runScope === 'rerun_case' || runScope === 'partial'
+  const scopedCases = isPartial && inRunCases.length > 0 ? inRunCases : executedCases
+  const runPassCount = scopedCases.filter((c) => c.status === 'Pass').length
+  const runFailCount = scopedCases.filter((c) => c.status === 'Fail').length
+  const runBlockedCount = scopedCases.filter((c) => c.status === 'Blocked').length
+  const executedInRun = isPartial
+    ? Math.max(1, runPassCount + runFailCount + runBlockedCount)
+    : executed
+
+  const durationMs = scopedCases.reduce((s, c) => s + (Number(c.durationMs) || 0), 0)
+
   const failedCases = cases
     .filter((c) => c.status === 'Fail' || c.status === 'Blocked')
     .map((c) => ({
@@ -1594,14 +1686,26 @@ function buildHistoryEntryFromSnapshot(suite, snap, isTask, triggerSource = 'syn
       status: c.status,
       passedSteps: Number(c.passedSteps) || 0,
       totalSteps: Number(c.totalSteps) || 0,
+      executionId: c.executionId || null,
+      reason: extractCaseFailureReason(c),
     }))
+
+  const caseOutcomes = executedCases.map((c) => ({
+    key: c.key,
+    title: c.title || c.name || c.key,
+    status: c.status,
+    durationMs: Number(c.durationMs) || 0,
+    inRun: isPartial ? inRunKeySet.has(c.key) : true,
+    executionId: c.executionId || null,
+    ...(c.status === 'Fail' || c.status === 'Blocked'
+      ? { reason: extractCaseFailureReason(c) }
+      : {}),
+  }))
 
   const regMeta = !isTask ? resolveRegressionMeta(suite) : null
   const taskMod = isTask ? resolveGmsModule(suite.productKbPath) : null
 
   const runAt = snap?.latestRunAt || snap?.savedAt || new Date().toISOString()
-  const runId = cases.find((c) => c.runId)?.runId || ''
-  const pipelineId = snap?.pipelineId || null
 
   // Dedup key for auto-recorded runs so syncing twice doesn't duplicate the same run
   let dedupKey = null
@@ -1633,6 +1737,12 @@ function buildHistoryEntryFromSnapshot(suite, snap, isTask, triggerSource = 'syn
     passRate,
     durationMs,
     failedCases,
+    caseOutcomes,
+    runScope,
+    executedInRun,
+    runPassCount,
+    runFailCount,
+    runBlockedCount,
     note,
     runAt,
     recordedAt: new Date().toISOString(),
@@ -1644,6 +1754,82 @@ function recordSnapshotToHistory(suite, snap, isTask, triggerSource = 'sync_dete
   const entry = buildHistoryEntryFromSnapshot(suite, snap, isTask, triggerSource)
   if (!entry) return { inserted: false }
   return recordGmsRunHistory(entry)
+}
+
+let historyBackfillChecked = false
+
+export function ensureGmsRunHistoryBackfilled() {
+  if (historyBackfillChecked) return
+  if (getMeta('gms_run_history_v2_backfilled') === '1') {
+    historyBackfillChecked = true
+    return
+  }
+
+  try {
+    const queueItems = getGmsQueueItems()
+    const queueByPipeline = new Map()
+    for (const q of queueItems) {
+      if (q.pipelineId) {
+        queueByPipeline.set(`${q.cycleKey}|${q.pipelineId}`, q)
+      }
+    }
+
+    const allReg = getGmsRunHistory({ category: 'regression', days: 0, includeManual: true, limit: 3000 })
+    const allTask = getGmsRunHistory({ category: 'task', days: 0, includeManual: true, limit: 3000 })
+    const allRows = [...allReg, ...allTask]
+
+    const updates = []
+    for (const row of allRows) {
+      const executed = row.passCount + row.failCount + row.blockedCount
+      const passRate = calcRate(row.passCount, executed)
+      const q = row.pipelineId ? queueByPipeline.get(`${row.cycleKey}|${row.pipelineId}`) : null
+
+      let runScope = row.triggerSource === 'manual_snapshot' ? 'snapshot' : 'full'
+      let executedInRun = executed
+      let runPassCount = row.passCount
+      let runFailCount = row.failCount
+      let runBlockedCount = row.blockedCount
+
+      if (q && q.caseKey && q.caseKey !== 'ALL') {
+        runScope = 'rerun_case'
+        executedInRun = Math.max(1, Number(q.tcCount) || 1)
+        const matchedFail = (row.failedCases || []).find((fc) => fc.key === q.caseKey)
+        if (matchedFail) {
+          if (matchedFail.status === 'Blocked') {
+            runPassCount = 0
+            runFailCount = 0
+            runBlockedCount = 1
+          } else {
+            runPassCount = 0
+            runFailCount = 1
+            runBlockedCount = 0
+          }
+        } else {
+          runPassCount = 1
+          runFailCount = 0
+          runBlockedCount = 0
+        }
+      }
+
+      updates.push({
+        id: row.id,
+        passRate,
+        runScope,
+        executedInRun,
+        runPassCount,
+        runFailCount,
+        runBlockedCount,
+      })
+    }
+
+    if (updates.length > 0) {
+      updateGmsRunHistoryRows(updates)
+    }
+    setMeta('gms_run_history_v2_backfilled', '1')
+    historyBackfillChecked = true
+  } catch (e) {
+    console.error('Lỗi backfill lịch sử GMS Automation:', e.message)
+  }
 }
 
 export function saveManualReportSnapshot({ category = 'regression', cycleKey = '', note = '' } = {}) {
@@ -1680,25 +1866,26 @@ export function saveManualReportSnapshot({ category = 'regression', cycleKey = '
   return { ok: true, category: isTask ? 'task' : 'regression', savedCount }
 }
 
-function toVietnamDateKey(iso) {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(d)
-  const map = {}
-  for (const p of parts) map[p.type] = p.value
-  return `${map.year}-${map.month}-${map.day}`
-}
+export function getGmsStabilityReport({
+  category = 'regression',
+  days = 30,
+  fromDate = '',
+  toDate = '',
+  cycleKey = '',
+  moduleId = '',
+  sprint = '',
+  mode = 'first_run',
+  sessionWindow = 'same_day',
+  includeManual = false,
+} = {}) {
+  ensureGmsRunHistoryBackfilled()
 
-export function getGmsStabilityReport({ category = 'regression', days = 30, cycleKey = '' } = {}) {
   const safeCat = category === 'task' ? 'task' : 'regression'
   const isTask = safeCat === 'task'
   const suites = isTask ? GMS_TASK_CYCLES : GMS_SUITES
+  const safeMode = mode === 'final' || mode === 'raw' ? mode : 'first_run'
+  const safeWindow =
+    sessionWindow === '2h' || sessionWindow === 'none' ? sessionWindow : 'same_day'
 
   // Xác định danh sách các Regression suite đang tạm khóa để loại trừ khỏi báo cáo
   const locksMap = !isTask ? getGmsRegressionLocks() : {}
@@ -1732,201 +1919,196 @@ export function getGmsStabilityReport({ category = 'regression', days = 30, cycl
     }
   }
 
-  const rawHistory = getGmsRunHistory({ category: safeCat, cycleKey, days, limit: 500 })
-  const history = lockedKeys.size > 0 ? rawHistory.filter((h) => !lockedKeys.has(h.cycleKey)) : rawHistory
+  // Build suite metadata map (moduleId, moduleOrder, moduleLabel, sprint)
+  const taskMetaByKey = isTask
+    ? getTasksByKeys(suites.flatMap((s) => s.taskKeys || []))
+    : {}
+  const suiteMetaByKey = new Map()
+  const snapshotCasesByCycle = new Map()
 
-  const totalRuns = history.length
-  const stableRuns = history.filter(
-    (h) => h.totalCases > 0 && h.failCount === 0 && h.blockedCount === 0 && h.passCount >= h.totalCases
-  ).length
-  const failedRuns = history.filter((h) => h.failCount > 0).length
-  const blockedRuns = history.filter((h) => h.failCount === 0 && h.blockedCount > 0).length
-  const avgPassRate =
-    totalRuns > 0
-      ? Math.round((history.reduce((s, h) => s + (Number(h.passRate) || 0), 0) / totalRuns) * 10) / 10
-      : 0
-  const stabilityRate = totalRuns > 0 ? Math.round((stableRuns / totalRuns) * 1000) / 10 : 0
+  for (const s of suites) {
+    if (lockedKeys.has(s.cycleKey)) continue
+    const regMeta = !isTask ? resolveRegressionMeta(s) : null
+    const taskMod = isTask ? resolveGmsModule(s.productKbPath) : null
+    const primaryTaskKey = isTask && Array.isArray(s.taskKeys) ? s.taskKeys[0] || '' : ''
+    const dbTask = primaryTaskKey ? taskMetaByKey[primaryTaskKey] : null
+    const sprintName = isTask ? dbTask?.sprint || 'Chưa gắn Sprint' : ''
 
-  // Daily trend (oldest -> newest)
-  const byDay = new Map()
-  for (const h of history) {
-    const dayKey = toVietnamDateKey(h.runAt) || 'N/A'
-    if (!byDay.has(dayKey)) {
-      byDay.set(dayKey, {
-        date: dayKey,
-        label: dayKey.length === 10 ? `${dayKey.slice(8, 10)}/${dayKey.slice(5, 7)}` : dayKey,
-        totalRuns: 0,
-        stableRuns: 0,
-        failedRuns: 0,
-        sumPassRate: 0,
+    suiteMetaByKey.set(s.cycleKey, {
+      cycleKey: s.cycleKey,
+      suiteName: isTask ? s.name : regMeta?.displayName || s.name,
+      moduleId: isTask ? taskMod?.moduleId || 'other' : regMeta?.moduleId || 'other',
+      moduleOrder: isTask ? taskMod?.moduleOrder ?? 999 : regMeta?.moduleOrder ?? 99,
+      moduleLabel: isTask ? taskMod?.moduleLabel || 'Khác' : regMeta?.moduleLabel || 'Khác',
+      taskKey: primaryTaskKey,
+      sprint: sprintName,
+    })
+
+    const snap = snapshots[s.cycleKey]
+    if (snap && Array.isArray(snap.cases)) {
+      snapshotCasesByCycle.set(
+        s.cycleKey,
+        new Map(snap.cases.map((tc) => [tc.key, tc]))
+      )
+    }
+  }
+
+  // Resolve current period bounds & previous period bounds (for period-over-period delta)
+  const { fromMs: parsedFromMs, toMs: parsedToMs } = parseVietnamDateBounds(fromDate, toDate)
+  const hasCustomRange = parsedFromMs !== null || parsedToMs !== null
+  const daysNum = Number(days) || 0
+
+  let curFromMs = parsedFromMs
+  let curToMs = parsedToMs
+  let prevFromMs = null
+  let prevToMs = null
+
+  if (hasCustomRange) {
+    const start = curFromMs ?? (curToMs - 30 * 24 * 60 * 60 * 1000)
+    const end = curToMs ?? Date.now()
+    const span = Math.max(24 * 60 * 60 * 1000, end - start)
+    prevToMs = start - 1
+    prevFromMs = start - span
+  } else if (daysNum > 0) {
+    const now = Date.now()
+    const span = daysNum * 24 * 60 * 60 * 1000
+    curFromMs = now - span
+    curToMs = now
+    prevToMs = curFromMs - 1
+    prevFromMs = curFromMs - span
+  }
+
+  const enrichAndFilter = (rawRows) =>
+    rawRows
+      .filter((h) => !lockedKeys.has(h.cycleKey))
+      .map((h) => {
+        const meta = suiteMetaByKey.get(h.cycleKey)
+        return {
+          ...h,
+          suiteName: meta?.suiteName || h.suiteName,
+          moduleId: meta?.moduleId || 'other',
+          moduleOrder: meta?.moduleOrder ?? 999,
+          moduleLabel: meta?.moduleLabel || h.moduleLabel || 'Khác',
+          taskKey: meta?.taskKey || h.taskKey || '',
+          sprint: meta?.sprint || '',
+        }
+      })
+      .filter((h) => {
+        if (moduleId && moduleId !== 'all' && h.moduleId !== moduleId) return false
+        if (isTask && sprint && sprint !== 'all' && h.sprint !== sprint) return false
+        return true
+      })
+
+  const rawCurrent = getGmsRunHistory({
+    category: safeCat,
+    cycleKey,
+    days: hasCustomRange ? 0 : daysNum,
+    fromMs: curFromMs,
+    toMs: curToMs,
+    includeManual: Boolean(includeManual),
+    limit: 2000,
+  })
+  const currentRuns = enrichAndFilter(rawCurrent)
+  const currentSessions = groupRunsIntoSessions(currentRuns, safeWindow)
+
+  const currentAgg = aggregateReportData({
+    runs: currentRuns,
+    sessions: currentSessions,
+    mode: safeMode,
+    snapshotCasesByCycle,
+  })
+
+  // Compute previous period overview for delta badges (when period is bounded)
+  let deltas = null
+  if (prevFromMs !== null && prevToMs !== null) {
+    const rawPrev = getGmsRunHistory({
+      category: safeCat,
+      cycleKey,
+      days: 0,
+      fromMs: prevFromMs,
+      toMs: prevToMs,
+      includeManual: Boolean(includeManual),
+      limit: 2000,
+    })
+    const prevRuns = enrichAndFilter(rawPrev)
+    if (prevRuns.length > 0) {
+      const prevSessions = groupRunsIntoSessions(prevRuns, safeWindow)
+      const prevAgg = aggregateReportData({
+        runs: prevRuns,
+        sessions: prevSessions,
+        mode: safeMode,
+        snapshotCasesByCycle,
+      })
+      deltas = computePeriodDeltas(currentAgg.overview, prevAgg.overview)
+    }
+  }
+
+  // Filter options for UI dropdowns
+  const moduleOptMap = new Map()
+  const sprintOptSet = new Set()
+  const cycleOptions = []
+
+  for (const meta of suiteMetaByKey.values()) {
+    if (!moduleOptMap.has(meta.moduleId)) {
+      moduleOptMap.set(meta.moduleId, {
+        id: meta.moduleId,
+        label: meta.moduleLabel,
+        order: meta.moduleOrder,
+        count: 0,
       })
     }
-    const bucket = byDay.get(dayKey)
-    bucket.totalRuns += 1
-    bucket.sumPassRate += Number(h.passRate) || 0
-    if (h.failCount > 0 || h.blockedCount > 0) {
-      bucket.failedRuns += 1
-    } else if (h.totalCases > 0 && h.passCount >= h.totalCases) {
-      bucket.stableRuns += 1
-    }
+    moduleOptMap.get(meta.moduleId).count += 1
+    if (isTask && meta.sprint) sprintOptSet.add(meta.sprint)
+
+    cycleOptions.push({
+      cycleKey: meta.cycleKey,
+      label: isTask
+        ? `${meta.taskKey || meta.cycleKey} — ${meta.suiteName}`
+        : `${meta.cycleKey} — ${meta.suiteName}`,
+      moduleId: meta.moduleId,
+      moduleLabel: meta.moduleLabel,
+      sprint: meta.sprint,
+    })
   }
 
-  const trend = [...byDay.values()]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map((b) => ({
-      date: b.date,
-      label: b.label,
-      totalRuns: b.totalRuns,
-      stableRuns: b.stableRuns,
-      failedRuns: b.failedRuns,
-      passRate: b.totalRuns > 0 ? Math.round((b.sumPassRate / b.totalRuns) * 10) / 10 : 0,
-    }))
+  const moduleOptions = [...moduleOptMap.values()].sort(
+    (a, b) => a.order - b.order || a.label.localeCompare(b.label)
+  )
+  const sprintOptions = [...sprintOptSet]
 
-  // Per-cycle stability table + last 10 runs sparkline
-  const byCycle = new Map()
-  for (const h of history) {
-    if (!byCycle.has(h.cycleKey)) {
-      byCycle.set(h.cycleKey, {
-        cycleKey: h.cycleKey,
-        suiteName: h.suiteName,
-        moduleLabel: h.moduleLabel,
-        taskKey: h.taskKey,
-        runs: [],
-      })
-    }
-    byCycle.get(h.cycleKey).runs.push(h)
-  }
-
-  const cycleStability = [...byCycle.values()]
-    .map((entry) => {
-      const runs = entry.runs // already sorted DESC by runAt
-      const count = runs.length
-      const stable = runs.filter(
-        (r) => r.totalCases > 0 && r.failCount === 0 && r.blockedCount === 0 && r.passCount >= r.totalCases
-      ).length
-      const failCountRuns = runs.filter((r) => r.failCount > 0).length
-      const avgRate =
-        count > 0
-          ? Math.round((runs.reduce((s, r) => s + (Number(r.passRate) || 0), 0) / count) * 10) / 10
-          : 0
-      const stabPct = count > 0 ? Math.round((stable / count) * 100) : 0
-      const latest = runs[0]
-      // Last 10 runs ordered oldest -> newest for visual left-to-right timeline
-      const recentRuns = runs
-        .slice(0, 10)
-        .reverse()
-        .map((r) => ({
-          id: r.id,
-          runAt: r.runAt,
-          passCount: r.passCount,
-          failCount: r.failCount,
-          blockedCount: r.blockedCount,
-          totalCases: r.totalCases,
-          passRate: r.passRate,
-          pipelineId: r.pipelineId,
-          status:
-            r.failCount > 0
-              ? 'fail'
-              : r.blockedCount > 0
-              ? 'blocked'
-              : r.totalCases > 0 && r.passCount >= r.totalCases
-              ? 'pass'
-              : 'partial',
-        }))
-
-      return {
-        cycleKey: entry.cycleKey,
-        suiteName: entry.suiteName,
-        moduleLabel: entry.moduleLabel,
-        taskKey: entry.taskKey,
-        totalRuns: count,
-        stableRuns: stable,
-        failedRuns: failCountRuns,
-        avgPassRate: avgRate,
-        stabilityRate: stabPct,
-        latestRunAt: latest?.runAt || null,
-        latestPassRate: latest?.passRate ?? 0,
-        latestFailCount: latest?.failCount ?? 0,
-        recentRuns,
-      }
-    })
-    .sort((a, b) => a.stabilityRate - b.stabilityRate || b.failedRuns - a.failedRuns || b.totalRuns - a.totalRuns)
-
-  // Flaky / frequently failing TCs
-  const tcMap = new Map()
-  for (const h of history) {
-    for (const fc of h.failedCases || []) {
-      const k = `${h.cycleKey}|${fc.key}`
-      if (!tcMap.has(k)) {
-        tcMap.set(k, {
-          key: fc.key,
-          title: fc.title || fc.key,
-          cycleKey: h.cycleKey,
-          suiteName: h.suiteName,
-          taskKey: h.taskKey,
-          moduleLabel: h.moduleLabel,
-          failOccurrences: 0,
-          blockedOccurrences: 0,
-          lastFailedAt: h.runAt,
-        })
-      }
-      const item = tcMap.get(k)
-      if (fc.status === 'Blocked') {
-        item.blockedOccurrences += 1
-      } else {
-        item.failOccurrences += 1
-      }
-      if (h.runAt && (!item.lastFailedAt || h.runAt > item.lastFailedAt)) {
-        item.lastFailedAt = h.runAt
-      }
-    }
-  }
-
-  const flakyCases = [...tcMap.values()]
-    .map((tc) => {
-      const cycleRuns = byCycle.get(tc.cycleKey)?.runs?.length || 1
-      const totalIssues = tc.failOccurrences + tc.blockedOccurrences
-      return {
-        ...tc,
-        cycleRuns,
-        issueRate: Math.round((totalIssues / cycleRuns) * 100),
-      }
-    })
-    .sort((a, b) => b.failOccurrences - a.failOccurrences || b.blockedOccurrences - a.blockedOccurrences)
-    .slice(0, 20)
-
-  const cycleOptions = suites
-    .filter((s) => !lockedKeys.has(s.cycleKey))
-    .map((s) => {
-      const regMeta = !isTask ? resolveRegressionMeta(s) : null
-      return {
-        cycleKey: s.cycleKey,
-        label: isTask
-          ? `${(s.taskKeys && s.taskKeys[0]) || s.cycleKey} — ${s.name}`
-          : `${s.cycleKey} — ${regMeta?.displayName || s.name}`,
-        moduleLabel: isTask ? resolveGmsModule(s.productKbPath).moduleLabel : regMeta?.moduleLabel || 'Khác',
-      }
-    })
+  // Compact sessions list for Run Log (strip verbose caseOutcomes from child runs)
+  const sessionsForUi = currentSessions.slice(0, 150).map((s) => ({
+    ...s,
+    runs: s.runs.map(({ caseOutcomes, ...rest }) => rest),
+  }))
+  const historyForUi = currentRuns.slice(0, 150).map(({ caseOutcomes, ...rest }) => rest)
 
   return {
     category: safeCat,
-    days: Number(days) || 0,
+    days: hasCustomRange ? 0 : daysNum,
+    fromDate: String(fromDate || ''),
+    toDate: String(toDate || ''),
     cycleKey: cycleKey || 'all',
+    moduleId: moduleId || 'all',
+    sprint: sprint || 'all',
+    mode: safeMode,
+    sessionWindow: safeWindow,
+    includeManual: Boolean(includeManual),
+    targetRate: TARGET_STABILITY_RATE,
     excludedLockedSuites,
     overview: {
-      totalRuns,
-      stableRuns,
-      failedRuns,
-      blockedRuns,
-      avgPassRate,
-      stabilityRate,
-      flakyCount: flakyCases.length,
+      ...currentAgg.overview,
+      deltas,
     },
-    trend,
-    cycleStability,
-    flakyCases,
-    history: history.slice(0, 150),
+    trend: currentAgg.trend,
+    moduleBreakdown: currentAgg.moduleBreakdown,
+    cycleStability: currentAgg.cycleStability,
+    flakyCases: currentAgg.flakyCases,
+    sessions: sessionsForUi,
+    history: historyForUi,
     cycleOptions,
+    moduleOptions,
+    sprintOptions,
   }
 }
 
@@ -2756,8 +2938,10 @@ function buildRegressionTasksView({ cycles = [], queue = [], jiraUrl = 'https://
       (s, c) => s + (c.cases || []).filter((tc) => tc.status === 'Blocked').length,
       0
     )
-    const totalNotExecuted = Math.max(0, totalCases - totalPass - totalFail - totalBlocked)
-    const passRate = totalCases > 0 ? Math.round((totalPass / totalCases) * 1000) / 10 : 0
+    const totalExecuted = totalPass + totalFail + totalBlocked
+    const totalNotExecuted = Math.max(0, totalCases - totalExecuted)
+    const passRate = calcRate(totalPass, totalExecuted)
+    const executionCoverage = calcRate(totalExecuted, totalCases)
 
     const failedCases = []
     for (const c of taskCycles) {
@@ -2803,8 +2987,10 @@ function buildRegressionTasksView({ cycles = [], queue = [], jiraUrl = 'https://
         totalPass,
         totalFail,
         totalBlocked,
+        totalExecuted,
         totalNotExecuted,
         passRate,
+        executionCoverage,
       },
       failedCases,
       modules: taskCycles.map((c) => {
@@ -2848,7 +3034,8 @@ export function buildGmsRegressionTaskReport(taskId) {
     const passCount = cases.filter((tc) => tc.status === 'Pass').length
     const failCount = cases.filter((tc) => tc.status === 'Fail').length
     const blockedCount = cases.filter((tc) => tc.status === 'Blocked').length
-    const notExecutedCount = Math.max(0, cases.length - passCount - failCount - blockedCount)
+    const executedCases = passCount + failCount + blockedCount
+    const notExecutedCount = Math.max(0, cases.length - executedCases)
     const durationMs = cases.reduce((s, tc) => s + (Number(tc.durationMs) || 0), 0)
     totalDurationMs += durationMs
 
@@ -2861,11 +3048,13 @@ export function buildGmsRegressionTaskReport(taskId) {
       pipelineUrl: c.pipelineUrl,
       latestRunAt: c.latestRunAt,
       totalCases: cases.length,
+      executedCases,
       passCount,
       failCount,
       blockedCount,
       notExecutedCount,
-      passRate: cases.length > 0 ? Math.round((passCount / cases.length) * 1000) / 10 : 0,
+      passRate: calcRate(passCount, executedCases),
+      executionCoverage: calcRate(executedCases, cases.length),
       durationMs,
       cases,
     }
@@ -2875,8 +3064,10 @@ export function buildGmsRegressionTaskReport(taskId) {
   const totalPass = moduleBreakdown.reduce((s, m) => s + m.passCount, 0)
   const totalFail = moduleBreakdown.reduce((s, m) => s + m.failCount, 0)
   const totalBlocked = moduleBreakdown.reduce((s, m) => s + m.blockedCount, 0)
+  const totalExecuted = totalPass + totalFail + totalBlocked
   const totalNotExecuted = moduleBreakdown.reduce((s, m) => s + m.notExecutedCount, 0)
-  const passRate = totalCases > 0 ? Math.round((totalPass / totalCases) * 1000) / 10 : 0
+  const passRate = calcRate(totalPass, totalExecuted)
+  const executionCoverage = calcRate(totalExecuted, totalCases)
 
   const issueCases = []
   for (const mod of moduleBreakdown) {
@@ -2912,9 +3103,9 @@ export function buildGmsRegressionTaskReport(taskId) {
   const lines = [
     `*Báo cáo Auto Regression cập nhật ngày ${todayVn} – môi trường ${envLabel}*`,
     '',
-    `*Tổng kết:* ${totalCases} testcase (${moduleBreakdown.length} module) — *${totalPass} PASS / ${totalFail} FAIL / ${totalBlocked} BLOCKED*${
+    `*Tổng kết:* ${totalExecuted}/${totalCases} testcase đã chạy (${moduleBreakdown.length} module) — *${totalPass} PASS / ${totalFail} FAIL / ${totalBlocked} BLOCKED*${
       totalNotExecuted > 0 ? ` / ${totalNotExecuted} CHƯA CHẠY` : ''
-    } (Pass rate: *${passRate}%*).`,
+    } (Pass rate: *${passRate}%* tính trên TC đã chạy).`,
     '',
     '*Kết quả theo module:*',
   ]
@@ -2962,11 +3153,13 @@ export function buildGmsRegressionTaskReport(taskId) {
     summary: {
       totalModules: moduleBreakdown.length,
       totalCases,
+      totalExecuted,
       totalPass,
       totalFail,
       totalBlocked,
       totalNotExecuted,
       passRate,
+      executionCoverage,
       totalDurationMs,
     },
     modules: moduleBreakdown.map(({ cases, ...rest }) => rest),

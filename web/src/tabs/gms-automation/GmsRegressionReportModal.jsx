@@ -85,16 +85,18 @@ function renderReportPngBase64(report) {
 
   ctx.fillStyle = '#a7f3d0'
   ctx.font = '12px "Segoe UI", Arial, sans-serif'
-  ctx.fillText('Tính theo kết quả chạy mới nhất (lần cuối cùng) của từng Test Case trên Jira Zephyr Scale', 32, 95)
+  ctx.fillText('Pass Rate tính theo TC Pass / TC đã chạy (lần cuối cùng của từng Test Case trên Jira Zephyr Scale)', 32, 95)
 
   // KPI Cards
+  const totalExecuted =
+    summary.totalExecuted ?? (summary.totalPass || 0) + (summary.totalFail || 0) + (summary.totalBlocked || 0)
   const kpis = [
     { label: 'TỔNG MODULE', value: `${summary.totalModules || 0}`, color: '#0f172a', bg: '#ffffff' },
-    { label: 'TỔNG TEST CASE', value: `${summary.totalCases || 0}`, color: '#0f172a', bg: '#ffffff' },
+    { label: 'ĐÃ CHẠY / TỔNG', value: `${totalExecuted}/${summary.totalCases || 0}`, color: '#0f172a', bg: '#ffffff' },
     { label: 'PASS', value: `${summary.totalPass || 0}`, color: '#059669', bg: '#ecfdf5' },
     { label: 'FAIL', value: `${summary.totalFail || 0}`, color: '#dc2626', bg: '#fef2f2' },
     { label: 'BLOCKED', value: `${summary.totalBlocked || 0}`, color: '#d97706', bg: '#fffbeb' },
-    { label: 'PASS RATE', value: `${summary.passRate ?? 0}%`, color: (summary.passRate ?? 0) >= 95 ? '#059669' : '#2563eb', bg: '#eff6ff' },
+    { label: 'PASS RATE', value: `${summary.passRate ?? 0}%`, color: (summary.passRate ?? 0) >= 95 ? '#059669' : (summary.passRate ?? 0) >= 80 ? '#d97706' : '#dc2626', bg: '#eff6ff' },
   ]
   const cardGap = 14
   const cardW = (width - 64 - cardGap * (kpis.length - 1)) / kpis.length
@@ -508,10 +510,11 @@ export default function GmsRegressionReportModal({
                 </div>
                 <div className="p-3.5 rounded-xl border border-gray-200/80 dark:border-neutral-800 bg-gray-50/50 dark:bg-neutral-950/40">
                   <div className="text-[11px] font-semibold uppercase text-gray-500 dark:text-gray-400">
-                    Tổng TC
+                    Đã chạy / Tổng TC
                   </div>
                   <div className="text-xl font-bold text-gray-900 dark:text-gray-100 tabular-nums mt-1">
-                    {summary.totalCases || 0}
+                    {summary.totalExecuted ?? (summary.totalPass || 0) + (summary.totalFail || 0) + (summary.totalBlocked || 0)}
+                    <span className="text-sm font-medium text-gray-400">/{summary.totalCases || 0}</span>
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30">
@@ -540,7 +543,7 @@ export default function GmsRegressionReportModal({
                 </div>
                 <div className="p-3.5 rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/30">
                   <div className="text-[11px] font-semibold uppercase text-blue-700 dark:text-blue-400">
-                    Pass Rate · Thời lượng
+                    Pass Rate (Đã chạy) · Thời lượng
                   </div>
                   <div className="text-xl font-bold text-blue-700 dark:text-blue-300 tabular-nums mt-1">
                     {summary.passRate ?? 0}%

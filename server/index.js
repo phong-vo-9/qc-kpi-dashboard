@@ -1912,8 +1912,27 @@ app.get('/api/gms-automation/reports', (req, res) => {
   try {
     const category = req.query.category === 'task' ? 'task' : 'regression'
     const days = req.query.days !== undefined ? Number(req.query.days) : 30
+    const fromDate = String(req.query.fromDate || '').trim()
+    const toDate = String(req.query.toDate || '').trim()
     const cycleKey = String(req.query.cycleKey || '').trim()
-    const report = getGmsStabilityReport({ category, days, cycleKey })
+    const moduleId = String(req.query.moduleId || '').trim()
+    const sprint = String(req.query.sprint || '').trim()
+    const mode = String(req.query.mode || 'first_run').trim()
+    const sessionWindow = String(req.query.sessionWindow || 'same_day').trim()
+    const includeManual =
+      req.query.includeManual === '1' || req.query.includeManual === 'true'
+    const report = getGmsStabilityReport({
+      category,
+      days,
+      fromDate,
+      toDate,
+      cycleKey,
+      moduleId,
+      sprint,
+      mode,
+      sessionWindow,
+      includeManual,
+    })
     res.json(report)
   } catch (e) {
     res.status(500).json({ error: e.message })

@@ -709,6 +709,10 @@ export default function GmsAutomationTab() {
           initialCategory={lastWorkTab}
           jiraUrl={config.jiraUrl}
           repoWebUrl={config.repoWebUrl}
+          allCycles={[...(data?.cycles || []), ...(data?.taskAutomation?.cycles || [])]}
+          onOpenVideo={(cycle, tc) =>
+            setVideoModal({ isOpen: true, cycle, testCase: tc })
+          }
           onToast={showToast}
         />
       ) : isRegTasksView ? (
