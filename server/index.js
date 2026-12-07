@@ -1,7 +1,48 @@
 import './env.js' // must be first: loads ../.env into process.env
 import express from 'express'
 import { fetchTasks, fetchActiveSprint, fetchBugBacklog, fetchItsTickets, fetchTempoWorklogs, fetchTempoAllocations } from './jira.js'
-import { saveTasks, saveBugBacklog, getTasks, getBugBacklog, getMeta, getClearDocs, saveClearDoc, deleteClearDoc, getClearDocTaskStatuses, setClearDocTaskStatus, deleteClearDocTaskStatus, getImproveDocs, saveImproveDoc, updateImproveDocTargetCard, deleteImproveDoc, getItsTickets, saveItsTickets, clearItsTickets, deleteItsTicket, getNonItsFeedbacks, saveNonItsFeedback, deleteNonItsFeedback, saveReleaseHistory, getReleaseHistory, deleteReleaseHistory, saveIssue, getIssues, deleteIssue, getIssueStats } from './db.js'
+import { randomUUID } from 'node:crypto'
+import { saveTasks, saveBugBacklog, getTasks, getBugBacklog, getMeta, getClearDocs, saveClearDoc, deleteClearDoc, getClearDocTaskStatuses, setClearDocTaskStatus, deleteClearDocTaskStatus, getImproveDocs, saveImproveDoc, updateImproveDocTargetCard, deleteImproveDoc, getItsTickets, saveItsTickets, clearItsTickets, deleteItsTicket, getNonItsFeedbacks, saveNonItsFeedback, deleteNonItsFeedback, saveReleaseHistory, getReleaseHistory, deleteReleaseHistory, saveIssue, getIssues, deleteIssue, getIssueStats, getAcceptanceSessions, getAcceptanceSessionById, getNextAcceptanceRoundNumber, saveAcceptanceSession, deleteAcceptanceSession, getAcceptanceBugDrafts, getAcceptanceBugDraftById, saveAcceptanceBugDraft, deleteAcceptanceBugDraft, saveAcceptanceComment } from './db.js'
+import {
+  ACCEPTANCE_ENVIRONMENTS,
+  fetchAcceptanceCardContext,
+  createBugSubtaskOnJira,
+  postAcceptanceCommentOnJira,
+  computeCurrentQuarterLabel,
+} from './acceptance-jira.js'
+import {
+  generateAcceptanceChecklist,
+  generateBugDraftsFromFailures,
+  buildAcceptanceCommentDraft,
+  generateApiAcceptanceCases,
+} from './acceptance-ai.js'
+import {
+  getEnvironmentProfiles,
+  saveEnvironmentProfile,
+  previewEnvTotp,
+  extractSessionAuthForApi,
+  autoLoginAndSaveEnvSession,
+  startInteractiveEnvLogin,
+  saveInteractiveEnvLogin,
+  cancelInteractiveEnvLogin,
+  clearEnvSession,
+} from './acceptance-env.js'
+import {
+  parseCurlCommand,
+  runAcceptanceApiSuite,
+} from './acceptance-api-runner.js'
+import {
+  attachAcceptanceSseClient,
+  getAcceptanceRunState,
+  startAcceptanceAutoRun,
+  stopAcceptanceAutoRun,
+  resolveArtifactFilePath,
+} from './acceptance-runner.js'
+import {
+  getAntigravityBridgeStatus,
+  sendAcceptanceTaskToAntigravity,
+  saveBridgeConfigFromEnv,
+} from './acceptance-antigravity.js'
 import { STATUS_ORDER, computeAggregates, decorate } from './kpi.js'
 import { fetchJiraIssuesForRelease, generateReleaseWithAI, parseTaskKeys, getAiConfig, saveAiConfig } from './release.js'
 import { sortSprints, compareSprints } from './sprints.js'
@@ -2096,4 +2137,639 @@ app.post('/api/gms-automation/regression-tasks/:id/comment', async (req, res) =>
   }
 })
 
+// ==========================================
+// Task Acceptance (Nghiệm thu Task) APIs - Phase 1
+// ==========================================
+
+app.get('/api/acceptance/sessions', (req, res) => {
+  try {
+    const limit = Number(req.query.limit) || 50
+    res.json({
+      environments: ACCEPTANCE_ENVIRONMENTS,
+      sessions: getAcceptanceSessions(limit),
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.get('/api/acceptance/sessions/:id', (req, res) => {
+  try {
+    const session = getAcceptanceSessionById(req.params.id)
+    if (!session) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+    res.json({ session })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.delete('/api/acceptance/sessions/:id', (req, res) => {
+  try {
+    deleteAcceptanceSession(req.params.id)
+    res.json({ ok: true })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Fetch full Jira card context (description, comments, QC scope, Zephyr TCs, subtasks, createMeta)
+app.post('/api/acceptance/fetch-card', async (req, res) => {
+  try {
+    const { cardInput } = req.body || {}
+    const card = await fetchAcceptanceCardContext(cardInput)
+    res.json({ card })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+// Create a new acceptance session & generate AI checklist from Jira card
+app.post('/api/acceptance/create-session', async (req, res) => {
+  try {
+    const { cardInput, cardContext, environment, customNotes = '' } = req.body || {}
+    const card = cardContext?.key ? cardContext : await fetchAcceptanceCardContext(cardInput)
+    const resolvedEnv = ACCEPTANCE_ENVIRONMENTS.includes(environment)
+      ? environment
+      : card.defaultEnvironment || 'UAT'
+
+    const aiRes = await generateAcceptanceChecklist({
+      cardContext: card,
+      environment: resolvedEnv,
+      customNotes,
+    })
+
+    const enrichedSnapshot = {
+      ...card,
+      outOfScope: aiRes.outOfScope || [],
+      clarificationNotes: aiRes.clarificationNotes || [],
+    }
+
+    const roundNumber = getNextAcceptanceRoundNumber(card.key)
+    const session = saveAcceptanceSession({
+      id: randomUUID(),
+      issueKey: card.key,
+      project: card.project || 'GOP',
+      summary: card.summary || '',
+      roundNumber,
+      environment: resolvedEnv,
+      status: 'checklist_ready',
+      jiraSnapshot: enrichedSnapshot,
+      customNotes,
+      checklist: aiRes.checklist || [],
+    })
+
+    res.json({
+      session,
+      isFallback: Boolean(aiRes.isFallback),
+      aiWarning: aiRes.aiWarning || '',
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Update session (checklist edits, pass/fail marking, evidence screenshots, environment)
+app.put('/api/acceptance/sessions/:id', (req, res) => {
+  try {
+    const existing = getAcceptanceSessionById(req.params.id)
+    if (!existing) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const body = req.body || {}
+    const nextEnv = body.environment && ACCEPTANCE_ENVIRONMENTS.includes(body.environment)
+      ? body.environment
+      : existing.environment
+
+    const updated = saveAcceptanceSession({
+      ...existing,
+      environment: nextEnv,
+      status: body.status || existing.status,
+      customNotes: body.customNotes !== undefined ? body.customNotes : existing.customNotes,
+      checklist: Array.isArray(body.checklist) ? body.checklist : existing.checklist,
+      jiraSnapshot: body.jiraSnapshot || existing.jiraSnapshot,
+    })
+
+    res.json({ session: updated })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Regenerate checklist for an existing session
+app.post('/api/acceptance/sessions/:id/regenerate-checklist', async (req, res) => {
+  try {
+    const existing = getAcceptanceSessionById(req.params.id)
+    if (!existing) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const { customNotes, environment, refreshJira = false } = req.body || {}
+    const card = refreshJira
+      ? await fetchAcceptanceCardContext(existing.issueKey)
+      : existing.jiraSnapshot
+    const resolvedEnv = ACCEPTANCE_ENVIRONMENTS.includes(environment)
+      ? environment
+      : existing.environment
+    const notes = customNotes !== undefined ? customNotes : existing.customNotes
+
+    const aiRes = await generateAcceptanceChecklist({
+      cardContext: card,
+      environment: resolvedEnv,
+      customNotes: notes,
+    })
+
+    const updated = saveAcceptanceSession({
+      ...existing,
+      environment: resolvedEnv,
+      customNotes: notes,
+      jiraSnapshot: {
+        ...card,
+        outOfScope: aiRes.outOfScope || [],
+        clarificationNotes: aiRes.clarificationNotes || [],
+      },
+      checklist: aiRes.checklist || [],
+      status: 'checklist_ready',
+    })
+
+    res.json({
+      session: updated,
+      isFallback: Boolean(aiRes.isFallback),
+      aiWarning: aiRes.aiWarning || '',
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Generate Bug Sub-task drafts from failed checklist items (does NOT post to Jira)
+app.post('/api/acceptance/sessions/:id/generate-bug-drafts', async (req, res) => {
+  try {
+    const session = getAcceptanceSessionById(req.params.id)
+    if (!session) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const { itemIds } = req.body || {}
+    const checklist = Array.isArray(session.checklist) ? session.checklist : []
+    const failedItems = checklist.filter((item) => {
+      if (Array.isArray(itemIds) && itemIds.length > 0) {
+        return itemIds.includes(item.id)
+      }
+      return item.selected !== false && item.status === 'fail'
+    })
+
+    if (failedItems.length === 0) {
+      return res.status(400).json({ error: 'Không có hạng mục FAIL nào để tạo Bug Draft.' })
+    }
+
+    const aiRes = await generateBugDraftsFromFailures(session, failedItems)
+
+    // Remove previous un-logged drafts for this session so regenerating stays clean
+    const existingDrafts = getAcceptanceBugDrafts(session.id)
+    for (const old of existingDrafts) {
+      if (old.status !== 'logged') {
+        deleteAcceptanceBugDraft(old.id)
+      }
+    }
+
+    for (const draft of aiRes.drafts || []) {
+      saveAcceptanceBugDraft(draft)
+    }
+
+    res.json({
+      session: getAcceptanceSessionById(session.id),
+      isFallback: Boolean(aiRes.isFallback),
+      aiWarning: aiRes.aiWarning || '',
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Manually add a new Bug Sub-task draft to the session
+app.post('/api/acceptance/sessions/:id/bugs', (req, res) => {
+  try {
+    const session = getAcceptanceSessionById(req.params.id)
+    if (!session) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const body = req.body || {}
+    const card = session.jiraSnapshot || {}
+    const draft = saveAcceptanceBugDraft({
+      id: randomUUID(),
+      sessionId: session.id,
+      issueKey: session.issueKey,
+      status: 'draft',
+      selected: true,
+      sourceItemIds: Array.isArray(body.sourceItemIds) ? body.sourceItemIds : [],
+      summary: body.summary || `[BUG] [${card.components?.[0] || 'GMS'}] `,
+      description:
+        body.description ||
+        `📌 Summary\n\nMôi trường: ${session.environment}\n\n🔁 Steps to Reproduce\n# \n\n❌ Actual Result\n\n\n✅ Expected Result\n\n\n📎 Attachment\n`,
+      priority: body.priority || 'Medium',
+      severity: body.severity || 'Minor',
+      environment: ACCEPTANCE_ENVIRONMENTS.includes(body.environment) ? body.environment : session.environment,
+      assigneeName: body.assigneeName !== undefined ? body.assigneeName : card.assigneeUsername || '',
+      assigneeDisplay: body.assigneeDisplay !== undefined ? body.assigneeDisplay : card.assignee || '',
+      labels: Array.isArray(body.labels) && body.labels.length ? body.labels : [computeCurrentQuarterLabel()],
+      attachments: Array.isArray(body.attachments) ? body.attachments : [],
+    })
+
+    res.json({ bug: draft, session: getAcceptanceSessionById(session.id) })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Edit an existing Bug Sub-task draft
+app.put('/api/acceptance/bugs/:bugId', (req, res) => {
+  try {
+    const existing = getAcceptanceBugDraftById(req.params.bugId)
+    if (!existing) return res.status(404).json({ error: 'Không tìm thấy Bug Draft.' })
+    if (existing.status === 'logged') {
+      return res.status(400).json({ error: 'Bug này đã được log lên Jira, không thể sửa draft.' })
+    }
+
+    const b = req.body || {}
+    const updated = saveAcceptanceBugDraft({
+      ...existing,
+      selected: b.selected !== undefined ? Boolean(b.selected) : existing.selected,
+      summary: b.summary !== undefined ? b.summary : existing.summary,
+      description: b.description !== undefined ? b.description : existing.description,
+      priority: b.priority !== undefined ? b.priority : existing.priority,
+      severity: b.severity !== undefined ? b.severity : existing.severity,
+      environment: ACCEPTANCE_ENVIRONMENTS.includes(b.environment) ? b.environment : existing.environment,
+      assigneeName: b.assigneeName !== undefined ? b.assigneeName : existing.assigneeName,
+      assigneeDisplay: b.assigneeDisplay !== undefined ? b.assigneeDisplay : existing.assigneeDisplay,
+      labels: Array.isArray(b.labels) ? b.labels : existing.labels,
+      attachments: Array.isArray(b.attachments) ? b.attachments : existing.attachments,
+      status: b.status && ['draft', 'discarded'].includes(b.status) ? b.status : existing.status,
+    })
+
+    res.json({ bug: updated, session: getAcceptanceSessionById(existing.sessionId) })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.delete('/api/acceptance/bugs/:bugId', (req, res) => {
+  try {
+    const existing = getAcceptanceBugDraftById(req.params.bugId)
+    if (!existing) return res.status(404).json({ error: 'Không tìm thấy Bug Draft.' })
+    if (existing.status === 'logged') {
+      return res.status(400).json({ error: 'Không thể xóa Bug đã được log lên Jira.' })
+    }
+    deleteAcceptanceBugDraft(existing.id)
+    res.json({ ok: true, session: getAcceptanceSessionById(existing.sessionId) })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// APPROVAL GATE #1: Explicitly approved Bug Sub-tasks are created on Jira
+app.post('/api/acceptance/sessions/:id/approve-bugs', async (req, res) => {
+  try {
+    const session = getAcceptanceSessionById(req.params.id)
+    if (!session) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const { bugIds } = req.body || {}
+    const allDrafts = getAcceptanceBugDrafts(session.id)
+    const targetDrafts = allDrafts.filter((b) => {
+      if (b.status === 'logged') return false
+      if (Array.isArray(bugIds) && bugIds.length > 0) {
+        return bugIds.includes(b.id)
+      }
+      return b.selected && b.status === 'draft'
+    })
+
+    if (targetDrafts.length === 0) {
+      return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 Bug Sub-task chưa log để duyệt tạo lên Jira.' })
+    }
+
+    const results = []
+    for (const draft of targetDrafts) {
+      try {
+        const created = await createBugSubtaskOnJira({
+          parentKey: session.issueKey,
+          projectKey: session.project || session.issueKey.split('-')[0] || 'GOP',
+          summary: draft.summary,
+          description: draft.description,
+          priority: draft.priority,
+          severity: draft.severity,
+          environment: draft.environment || session.environment,
+          assigneeName: draft.assigneeName,
+          labels: draft.labels,
+          attachments: draft.attachments,
+        })
+
+        const saved = saveAcceptanceBugDraft({
+          ...draft,
+          status: 'logged',
+          jiraBugKey: created.key,
+          jiraBugUrl: created.url,
+          loggedAt: new Date().toISOString(),
+          errorMsg: '',
+        })
+        results.push({ ok: true, bugId: draft.id, jiraBugKey: created.key, jiraBugUrl: created.url, bug: saved })
+      } catch (err) {
+        saveAcceptanceBugDraft({
+          ...draft,
+          errorMsg: err.message,
+        })
+        results.push({ ok: false, bugId: draft.id, summary: draft.summary, error: err.message })
+      }
+    }
+
+    const refreshedSession = getAcceptanceSessionById(session.id)
+    const suggestedBugComment = buildAcceptanceCommentDraft(
+      refreshedSession,
+      refreshedSession.bugDrafts,
+      'bug_notification'
+    )
+    const suggestedAcceptanceComment = buildAcceptanceCommentDraft(
+      refreshedSession,
+      refreshedSession.bugDrafts,
+      'acceptance_result'
+    )
+
+    res.json({
+      results,
+      session: refreshedSession,
+      suggestedBugComment,
+      suggestedAcceptanceComment,
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// Generate editable Jira Comment Draft (acceptance result or bug notification)
+app.post('/api/acceptance/sessions/:id/generate-comment', (req, res) => {
+  try {
+    const session = getAcceptanceSessionById(req.params.id)
+    if (!session) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const commentType = req.body?.commentType === 'bug_notification'
+      ? 'bug_notification'
+      : 'acceptance_result'
+    const draftBody = buildAcceptanceCommentDraft(session, session.bugDrafts, commentType)
+    res.json({ draftBody, commentType, session })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// APPROVAL GATE #2: Explicitly approved Comment (+ attachments) is posted to Jira parent card
+app.post('/api/acceptance/sessions/:id/approve-comment', async (req, res) => {
+  try {
+    const session = getAcceptanceSessionById(req.params.id)
+    if (!session) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const { body, attachments = [], commentType = 'acceptance_result' } = req.body || {}
+    const posted = await postAcceptanceCommentOnJira({
+      issueKey: session.issueKey,
+      body,
+      attachments,
+    })
+
+    const savedComment = saveAcceptanceComment({
+      id: randomUUID(),
+      sessionId: session.id,
+      issueKey: session.issueKey,
+      commentType,
+      status: 'posted',
+      body: posted.finalBody,
+      attachments: posted.uploadedFiles,
+      jiraCommentId: posted.commentId,
+      postedBy: posted.author,
+      postedAt: posted.postedAt,
+    })
+
+    if (commentType === 'acceptance_result') {
+      saveAcceptanceSession({
+        ...session,
+        status: 'completed',
+      })
+    }
+
+    res.json({
+      ok: true,
+      comment: savedComment,
+      session: getAcceptanceSessionById(session.id),
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// ==========================================
+// Task Acceptance - Phase 2: Environments, Session Vault & Playwright AI Runner
+// ==========================================
+
+app.get('/api/acceptance/environments', (_req, res) => {
+  try {
+    res.json({ environments: getEnvironmentProfiles() })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.put('/api/acceptance/environments/:envId', (req, res) => {
+  try {
+    const profile = saveEnvironmentProfile(req.params.envId, req.body || {})
+    res.json({ profile, environments: getEnvironmentProfiles() })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/environments/:envId/totp-preview', (req, res) => {
+  try {
+    const totp = previewEnvTotp(req.params.envId, req.body?.totpSecret || '')
+    res.json({ ok: true, ...totp })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/environments/:envId/login/auto', async (req, res) => {
+  try {
+    const result = await autoLoginAndSaveEnvSession(req.params.envId, {
+      headless: Boolean(req.body?.headless),
+    })
+    res.json({ ...result, environments: getEnvironmentProfiles() })
+  } catch (e) {
+    res.status(400).json({ error: e.message, environments: getEnvironmentProfiles() })
+  }
+})
+
+app.post('/api/acceptance/environments/:envId/login/start', async (req, res) => {
+  try {
+    const result = await startInteractiveEnvLogin(req.params.envId, req.body?.url || '')
+    res.json({ ...result, environments: getEnvironmentProfiles() })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/environments/:envId/login/save', async (req, res) => {
+  try {
+    const result = await saveInteractiveEnvLogin(req.params.envId)
+    res.json({ ...result, environments: getEnvironmentProfiles() })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/environments/:envId/login/cancel', async (req, res) => {
+  try {
+    const result = await cancelInteractiveEnvLogin(req.params.envId)
+    res.json({ ...result, environments: getEnvironmentProfiles() })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.delete('/api/acceptance/environments/:envId/session', (req, res) => {
+  try {
+    const result = clearEnvSession(req.params.envId)
+    res.json({ ...result, environments: getEnvironmentProfiles() })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.get('/api/acceptance/sessions/:id/run-state', (req, res) => {
+  try {
+    res.json({ run: getAcceptanceRunState(req.params.id) })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.get('/api/acceptance/sessions/:id/stream', (req, res) => {
+  attachAcceptanceSseClient(req.params.id, res)
+})
+
+app.post('/api/acceptance/sessions/:id/run', async (req, res) => {
+  try {
+    const run = await startAcceptanceAutoRun(req.params.id, req.body || {})
+    res.json({ ok: true, run })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/sessions/:id/stop', (req, res) => {
+  try {
+    const result = stopAcceptanceAutoRun(req.params.id)
+    res.json(result)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.get('/api/acceptance/artifacts/:sessionId/:runId/:filename', (req, res) => {
+  try {
+    const fullPath = resolveArtifactFilePath(req.params.sessionId, req.params.runId, req.params.filename)
+    if (!fullPath) return res.status(404).json({ error: 'Không tìm thấy file evidence.' })
+    res.sendFile(fullPath)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// ==========================================
+// Task Acceptance - BE / API Direct Runner Endpoints
+// ==========================================
+
+app.get('/api/acceptance/environments/:envId/auth-inspect', (req, res) => {
+  try {
+    const info = extractSessionAuthForApi(req.params.envId, req.query.url || '')
+    res.json({
+      hasAuth: info.hasAuth,
+      hasBearerToken: Boolean(info.authorizationHeader),
+      authSource: info.authSource || '',
+      cookieCount: info.cookieCount || 0,
+      apiBaseUrl: info.apiBaseUrl || '',
+      extraHeaderKeys: Object.keys(info.extraHeaders || {}),
+    })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/parse-curl', (req, res) => {
+  try {
+    const parsed = parseCurlCommand(req.body?.rawCurl || '')
+    res.json({ ok: true, parsed })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/sessions/:id/api/generate', async (req, res) => {
+  try {
+    const session = getAcceptanceSessionById(req.params.id)
+    if (!session) return res.status(404).json({ error: 'Không tìm thấy phiên nghiệm thu.' })
+
+    const { rawCurl = '', contractNotes = '', apiBaseUrl = '' } = req.body || {}
+    let curlParsed = null
+    if (String(rawCurl || '').trim()) {
+      try {
+        curlParsed = parseCurlCommand(rawCurl)
+      } catch (e) {
+        return res.status(400).json({ error: `Lỗi đọc cURL: ${e.message}` })
+      }
+    }
+
+    const aiRes = await generateApiAcceptanceCases({
+      session,
+      curlParsed,
+      rawCurl,
+      contractNotes,
+      apiBaseUrl,
+    })
+
+    const nextChecklist = [...(session.checklist || []), ...(aiRes.cases || [])]
+    const updatedSession = saveAcceptanceSession({
+      ...session,
+      checklist: nextChecklist,
+    })
+
+    res.json({
+      ok: true,
+      addedCases: aiRes.cases || [],
+      isFallback: Boolean(aiRes.isFallback),
+      aiWarning: aiRes.aiWarning || '',
+      session: updatedSession,
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/sessions/:id/api/run', async (req, res) => {
+  try {
+    const result = await runAcceptanceApiSuite(req.params.id, req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+// Bridge: Send Jira task directly from Dashboard -> Antigravity ConversationService (with agy CLI fallback)
+app.get('/api/acceptance/antigravity/status', async (req, res) => {
+  try {
+    const status = await getAntigravityBridgeStatus()
+    res.json(status)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/antigravity/send', async (req, res) => {
+  try {
+    const result = await sendAcceptanceTaskToAntigravity(req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+saveBridgeConfigFromEnv()
 app.listen(PORT, () => console.log(`QC KPI API → http://localhost:${PORT}`))

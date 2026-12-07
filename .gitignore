@@ -6,3 +6,6 @@ node_modules/
 *.db-wal
 dist/
 .DS_Store
+server/.acceptance-sessions/
+server/acceptance-artifacts/
+test-results/

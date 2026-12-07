@@ -1713,6 +1713,359 @@ export function saveGmsRegressionBatch(batch) {
   return getGmsRegressionBatchById(batch.id)
 }
 
+// ==========================================
+// Task Acceptance (Nghiệm thu task) tables & helpers
+// ==========================================
+db.exec(`
+CREATE TABLE IF NOT EXISTS acceptance_sessions (
+  id TEXT PRIMARY KEY,
+  issue_key TEXT NOT NULL,
+  project TEXT DEFAULT 'GOP',
+  summary TEXT DEFAULT '',
+  round_number INTEGER DEFAULT 1,
+  environment TEXT DEFAULT 'UAT',
+  status TEXT DEFAULT 'checklist_ready',
+  jira_snapshot_json TEXT DEFAULT '{}',
+  custom_notes TEXT DEFAULT '',
+  checklist_json TEXT DEFAULT '[]',
+  summary_stats_json TEXT DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_acceptance_sessions_issue ON acceptance_sessions(issue_key, round_number DESC);
+CREATE INDEX IF NOT EXISTS idx_acceptance_sessions_updated ON acceptance_sessions(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS acceptance_bug_drafts (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  issue_key TEXT NOT NULL,
+  status TEXT DEFAULT 'draft',
+  selected INTEGER DEFAULT 1,
+  source_item_ids_json TEXT DEFAULT '[]',
+  summary TEXT DEFAULT '',
+  description TEXT DEFAULT '',
+  priority TEXT DEFAULT 'Medium',
+  severity TEXT DEFAULT 'Minor',
+  environment TEXT DEFAULT 'UAT',
+  assignee_name TEXT DEFAULT '',
+  assignee_display TEXT DEFAULT '',
+  labels_json TEXT DEFAULT '[]',
+  attachments_json TEXT DEFAULT '[]',
+  jira_bug_key TEXT DEFAULT '',
+  jira_bug_url TEXT DEFAULT '',
+  logged_at TEXT,
+  error_msg TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_acceptance_bugs_session ON acceptance_bug_drafts(session_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS acceptance_comments (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  issue_key TEXT NOT NULL,
+  comment_type TEXT DEFAULT 'acceptance_result',
+  status TEXT DEFAULT 'draft',
+  body TEXT DEFAULT '',
+  attachments_json TEXT DEFAULT '[]',
+  jira_comment_id TEXT DEFAULT '',
+  posted_by TEXT DEFAULT '',
+  posted_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_acceptance_comments_session ON acceptance_comments(session_id, created_at DESC);
+`)
+
+function safeJsonParse(raw, fallback) {
+  try {
+    return raw ? JSON.parse(raw) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function mapAcceptanceSessionRow(r) {
+  if (!r) return null
+  return {
+    id: r.id,
+    issueKey: r.issue_key,
+    project: r.project || 'GOP',
+    summary: r.summary || '',
+    roundNumber: Number(r.round_number) || 1,
+    environment: r.environment || 'UAT',
+    status: r.status || 'checklist_ready',
+    jiraSnapshot: safeJsonParse(r.jira_snapshot_json, {}),
+    customNotes: r.custom_notes || '',
+    checklist: safeJsonParse(r.checklist_json, []),
+    summaryStats: safeJsonParse(r.summary_stats_json, {}),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }
+}
+
+function mapAcceptanceBugDraftRow(r) {
+  if (!r) return null
+  return {
+    id: r.id,
+    sessionId: r.session_id,
+    issueKey: r.issue_key,
+    status: r.status || 'draft',
+    selected: Boolean(r.selected),
+    sourceItemIds: safeJsonParse(r.source_item_ids_json, []),
+    summary: r.summary || '',
+    description: r.description || '',
+    priority: r.priority || 'Medium',
+    severity: r.severity || 'Minor',
+    environment: r.environment || 'UAT',
+    assigneeName: r.assignee_name || '',
+    assigneeDisplay: r.assignee_display || '',
+    labels: safeJsonParse(r.labels_json, []),
+    attachments: safeJsonParse(r.attachments_json, []),
+    jiraBugKey: r.jira_bug_key || '',
+    jiraBugUrl: r.jira_bug_url || '',
+    loggedAt: r.logged_at || null,
+    errorMsg: r.error_msg || '',
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }
+}
+
+function mapAcceptanceCommentRow(r) {
+  if (!r) return null
+  return {
+    id: r.id,
+    sessionId: r.session_id,
+    issueKey: r.issue_key,
+    commentType: r.comment_type || 'acceptance_result',
+    status: r.status || 'draft',
+    body: r.body || '',
+    attachments: safeJsonParse(r.attachments_json, []),
+    jiraCommentId: r.jira_comment_id || '',
+    postedBy: r.posted_by || '',
+    postedAt: r.posted_at || null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }
+}
+
+export function getAcceptanceSessions(limit = 50) {
+  const rows = db
+    .prepare('SELECT * FROM acceptance_sessions ORDER BY updated_at DESC LIMIT ?')
+    .all(Number(limit) || 50)
+  return rows.map((r) => {
+    const s = mapAcceptanceSessionRow(r)
+    const bugs = getAcceptanceBugDrafts(s.id)
+    const comments = getAcceptanceComments(s.id)
+    return {
+      ...s,
+      bugCounts: {
+        total: bugs.length,
+        draft: bugs.filter((b) => b.status === 'draft').length,
+        logged: bugs.filter((b) => b.status === 'logged').length,
+      },
+      postedCommentCount: comments.filter((c) => c.status === 'posted').length,
+    }
+  })
+}
+
+export function getAcceptanceSessionById(id) {
+  const row = db.prepare('SELECT * FROM acceptance_sessions WHERE id = ?').get(id)
+  if (!row) return null
+  const session = mapAcceptanceSessionRow(row)
+  return {
+    ...session,
+    bugDrafts: getAcceptanceBugDrafts(session.id),
+    comments: getAcceptanceComments(session.id),
+  }
+}
+
+export function getNextAcceptanceRoundNumber(issueKey) {
+  const key = String(issueKey || '').trim().toUpperCase()
+  const row = db
+    .prepare('SELECT MAX(round_number) as maxRound FROM acceptance_sessions WHERE issue_key = ?')
+    .get(key)
+  return (Number(row?.maxRound) || 0) + 1
+}
+
+export function saveAcceptanceSession(session) {
+  const now = new Date().toISOString()
+  const checklist = Array.isArray(session.checklist) ? session.checklist : []
+  const selectedItems = checklist.filter((i) => i.selected !== false)
+  const summaryStats = session.summaryStats || {
+    total: selectedItems.length,
+    pass: selectedItems.filter((i) => i.status === 'pass').length,
+    fail: selectedItems.filter((i) => i.status === 'fail').length,
+    blocked: selectedItems.filter((i) => i.status === 'blocked').length,
+    pending: selectedItems.filter((i) => !i.status || i.status === 'pending').length,
+  }
+
+  db.prepare(`
+    INSERT INTO acceptance_sessions (
+      id, issue_key, project, summary, round_number, environment, status,
+      jira_snapshot_json, custom_notes, checklist_json, summary_stats_json, created_at, updated_at
+    ) VALUES (
+      @id, @issue_key, @project, @summary, @round_number, @environment, @status,
+      @jira_snapshot_json, @custom_notes, @checklist_json, @summary_stats_json, @created_at, @updated_at
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      project = @project,
+      summary = @summary,
+      round_number = @round_number,
+      environment = @environment,
+      status = @status,
+      jira_snapshot_json = @jira_snapshot_json,
+      custom_notes = @custom_notes,
+      checklist_json = @checklist_json,
+      summary_stats_json = @summary_stats_json,
+      updated_at = @updated_at
+  `).run({
+    id: session.id,
+    issue_key: String(session.issueKey || '').trim().toUpperCase(),
+    project: session.project || 'GOP',
+    summary: session.summary || '',
+    round_number: Number(session.roundNumber) || 1,
+    environment: session.environment || 'UAT',
+    status: session.status || 'checklist_ready',
+    jira_snapshot_json: JSON.stringify(session.jiraSnapshot || {}),
+    custom_notes: session.customNotes || '',
+    checklist_json: JSON.stringify(checklist),
+    summary_stats_json: JSON.stringify(summaryStats),
+    created_at: session.createdAt || now,
+    updated_at: now,
+  })
+  return getAcceptanceSessionById(session.id)
+}
+
+export function deleteAcceptanceSession(id) {
+  db.prepare('DELETE FROM acceptance_bug_drafts WHERE session_id = ?').run(id)
+  db.prepare('DELETE FROM acceptance_comments WHERE session_id = ?').run(id)
+  return db.prepare('DELETE FROM acceptance_sessions WHERE id = ?').run(id)
+}
+
+export function getAcceptanceBugDrafts(sessionId) {
+  return db
+    .prepare('SELECT * FROM acceptance_bug_drafts WHERE session_id = ? ORDER BY created_at ASC')
+    .all(sessionId)
+    .map(mapAcceptanceBugDraftRow)
+}
+
+export function getAcceptanceBugDraftById(id) {
+  return mapAcceptanceBugDraftRow(
+    db.prepare('SELECT * FROM acceptance_bug_drafts WHERE id = ?').get(id)
+  )
+}
+
+export function saveAcceptanceBugDraft(bug) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO acceptance_bug_drafts (
+      id, session_id, issue_key, status, selected, source_item_ids_json,
+      summary, description, priority, severity, environment,
+      assignee_name, assignee_display, labels_json, attachments_json,
+      jira_bug_key, jira_bug_url, logged_at, error_msg, created_at, updated_at
+    ) VALUES (
+      @id, @session_id, @issue_key, @status, @selected, @source_item_ids_json,
+      @summary, @description, @priority, @severity, @environment,
+      @assignee_name, @assignee_display, @labels_json, @attachments_json,
+      @jira_bug_key, @jira_bug_url, @logged_at, @error_msg, @created_at, @updated_at
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      status = @status,
+      selected = @selected,
+      source_item_ids_json = @source_item_ids_json,
+      summary = @summary,
+      description = @description,
+      priority = @priority,
+      severity = @severity,
+      environment = @environment,
+      assignee_name = @assignee_name,
+      assignee_display = @assignee_display,
+      labels_json = @labels_json,
+      attachments_json = @attachments_json,
+      jira_bug_key = @jira_bug_key,
+      jira_bug_url = @jira_bug_url,
+      logged_at = @logged_at,
+      error_msg = @error_msg,
+      updated_at = @updated_at
+  `).run({
+    id: bug.id,
+    session_id: bug.sessionId,
+    issue_key: String(bug.issueKey || '').trim().toUpperCase(),
+    status: bug.status || 'draft',
+    selected: bug.selected === false ? 0 : 1,
+    source_item_ids_json: JSON.stringify(Array.isArray(bug.sourceItemIds) ? bug.sourceItemIds : []),
+    summary: bug.summary || '',
+    description: bug.description || '',
+    priority: bug.priority || 'Medium',
+    severity: bug.severity || 'Minor',
+    environment: bug.environment || 'UAT',
+    assignee_name: bug.assigneeName || '',
+    assignee_display: bug.assigneeDisplay || '',
+    labels_json: JSON.stringify(Array.isArray(bug.labels) ? bug.labels : []),
+    attachments_json: JSON.stringify(Array.isArray(bug.attachments) ? bug.attachments : []),
+    jira_bug_key: bug.jiraBugKey || '',
+    jira_bug_url: bug.jiraBugUrl || '',
+    logged_at: bug.loggedAt || null,
+    error_msg: bug.errorMsg || '',
+    created_at: bug.createdAt || now,
+    updated_at: now,
+  })
+  return getAcceptanceBugDraftById(bug.id)
+}
+
+export function deleteAcceptanceBugDraft(id) {
+  return db.prepare('DELETE FROM acceptance_bug_drafts WHERE id = ?').run(id)
+}
+
+export function getAcceptanceComments(sessionId) {
+  return db
+    .prepare('SELECT * FROM acceptance_comments WHERE session_id = ? ORDER BY created_at DESC')
+    .all(sessionId)
+    .map(mapAcceptanceCommentRow)
+}
+
+export function getAcceptanceCommentById(id) {
+  return mapAcceptanceCommentRow(
+    db.prepare('SELECT * FROM acceptance_comments WHERE id = ?').get(id)
+  )
+}
+
+export function saveAcceptanceComment(comment) {
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT INTO acceptance_comments (
+      id, session_id, issue_key, comment_type, status, body, attachments_json,
+      jira_comment_id, posted_by, posted_at, created_at, updated_at
+    ) VALUES (
+      @id, @session_id, @issue_key, @comment_type, @status, @body, @attachments_json,
+      @jira_comment_id, @posted_by, @posted_at, @created_at, @updated_at
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      status = @status,
+      body = @body,
+      attachments_json = @attachments_json,
+      jira_comment_id = @jira_comment_id,
+      posted_by = @posted_by,
+      posted_at = @posted_at,
+      updated_at = @updated_at
+  `).run({
+    id: comment.id,
+    session_id: comment.sessionId,
+    issue_key: String(comment.issueKey || '').trim().toUpperCase(),
+    comment_type: comment.commentType || 'acceptance_result',
+    status: comment.status || 'draft',
+    body: comment.body || '',
+    attachments_json: JSON.stringify(Array.isArray(comment.attachments) ? comment.attachments : []),
+    jira_comment_id: comment.jiraCommentId || '',
+    posted_by: comment.postedBy || '',
+    posted_at: comment.postedAt || null,
+    created_at: comment.createdAt || now,
+    updated_at: now,
+  })
+  return getAcceptanceCommentById(comment.id)
+}
+
 export default db
 
 

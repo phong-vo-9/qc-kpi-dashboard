@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { LayoutDashboard, Table2, Bug, Layers3, Award, FileText, Headphones, Clock, Rocket, AlertCircle, PlayCircle } from 'lucide-react'
+import { LayoutDashboard, Table2, Bug, Layers3, Award, FileText, Headphones, Clock, Rocket, AlertCircle, PlayCircle, ClipboardCheck } from 'lucide-react'
 import Header from './components/Header.jsx'
 import Filters, { EMPTY_FILTERS } from './components/Filters.jsx'
 import { Skeleton } from './components/ui.jsx'
@@ -14,6 +14,7 @@ import Bugs from './tabs/Bugs.jsx'
 import BugBacklog from './tabs/BugBacklog.jsx'
 import Release from './tabs/Release.jsx'
 import GmsAutomation from './tabs/GmsAutomation.jsx'
+import TaskAcceptance from './tabs/TaskAcceptance.jsx'
 import { api, query } from './lib/api.js'
 import { useDarkMode } from './lib/useDarkMode.js'
 import { refreshTempoData } from './components/TempoReminder.jsx'
@@ -28,6 +29,7 @@ const TABS = [
   { id: 'time', label: 'Time', fullLabel: 'Quản lý Time & Log work', icon: Clock },
   { id: 'clear-doc', label: 'Clear Doc', fullLabel: 'Clear & Improve doc', icon: FileText },
   { id: 'release', label: 'Release', icon: Rocket },
+  { id: 'acceptance', label: 'Nghiệm thu', fullLabel: 'Nghiệm thu Task', icon: ClipboardCheck },
   { id: 'gms-automation', label: 'Automation GMS', fullLabel: 'Automation GMS (Playwright CI/CD)', icon: PlayCircle },
   { id: 'its', label: 'ITS', fullLabel: 'Quản lý ITS & Feedback', icon: Headphones },
   { id: 'issues', label: 'Vấn đề', fullLabel: 'Quản lý Vấn đề', icon: AlertCircle },
@@ -163,7 +165,7 @@ export default function App() {
         <TabBar tabs={TABS} activeTab={tab} onSelectTab={setTab} />
 
         {/* Global filters (§3) */}
-        {tab !== 'bug-backlog' && tab !== 'bsc' && tab !== 'clear-doc' && tab !== 'release' && tab !== 'gms-automation' && tab !== 'its' && tab !== 'time' && tab !== 'issues' && (
+        {tab !== 'bug-backlog' && tab !== 'bsc' && tab !== 'clear-doc' && tab !== 'release' && tab !== 'acceptance' && tab !== 'gms-automation' && tab !== 'its' && tab !== 'time' && tab !== 'issues' && (
           <Filters
             options={options}
             applied={filters}
@@ -186,6 +188,8 @@ export default function App() {
           <div key={theme}><TimeManagement mode={mode} onNavigateToTask={handleNavigateToTask} /></div>
         ) : tab === 'release' ? (
           <div key={theme}><Release tasks={tasks} sprintAnalysis={sprintAnalysis} options={options} /></div>
+        ) : tab === 'acceptance' ? (
+          <div key={theme}><TaskAcceptance tasks={tasks} /></div>
         ) : tab === 'clear-doc' ? (
           <div key={theme}><ClearDoc tasks={tasks} mode={mode} onNavigateToTask={handleNavigateToTask} /></div>
         ) : tab === 'its' ? (
