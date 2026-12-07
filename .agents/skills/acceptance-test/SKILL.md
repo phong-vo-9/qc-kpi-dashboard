@@ -17,9 +17,10 @@ Skill này thay thế AI API key miễn phí trong dashboard bằng chính agent
 ## Nguyên tắc bắt buộc (Guardrails)
 
 1. **Bảo mật tuyệt đối:** Không bao giờ in ra `JIRA_TOKEN`, mật khẩu, `totpSecret`, cookie hay Authorization header trong log hoặc tin nhắn.
-2. **Human-in-the-Loop trước khi ghi Jira:** **KHÔNG BAO GIỜ** tự ý tạo Bug Sub-task hay đăng Comment lên Jira khi người dùng chưa duyệt nội dung draft.
-3. **An toàn Production (Safe Mode):** Khi chạy trên `Production` (hoặc khi profile bật `safeReadOnly: true`), **tuyệt đối không** bấm nút tạo/sửa/xóa/hủy dữ liệu thật trừ khi người dùng cho phép rõ ràng cho case cụ thể. Nếu hạng mục bắt buộc ghi dữ liệu thật trên Prod, đánh dấu `BLOCKED` và báo người dùng.
-4. **Không kết luận PASS suông:** Mọi kết luận `PASS` hoặc `FAIL` đều phải có bằng chứng thực tế (ảnh chụp màn hình đã kiểm tra bằng `read_file` và/hoặc response API/console diagnostics).
+2. **Cổng duyệt #0 — BẮT BUỘC duyệt Checklist trước khi test:** Sau khi đọc Jira và lập xong Checklist, **BẮT BUỘC** đồng bộ checklist về Dashboard với `"status": "awaiting_checklist_approval"` và **DỪNG LẠI CHỜ NGƯỜI DÙNG DUYỆT / PHẢN HỒI** (trên Dashboard hoặc trong chat). **KHÔNG BAO GIỜ** tự ý chạy Playwright/API test trên GMS trước khi có xác nhận duyệt checklist!
+3. **Human-in-the-Loop trước khi ghi Jira:** **KHÔNG BAO GIỜ** tự ý tạo Bug Sub-task hay đăng Comment lên Jira khi người dùng chưa duyệt nội dung draft.
+4. **An toàn Production (Safe Mode):** Khi chạy trên `Production` (hoặc khi profile bật `safeReadOnly: true`), **tuyệt đối không** bấm nút tạo/sửa/xóa/hủy dữ liệu thật trừ khi người dùng cho phép rõ ràng cho case cụ thể. Nếu hạng mục bắt buộc ghi dữ liệu thật trên Prod, đánh dấu `BLOCKED` và báo người dùng.
+5. **Không kết luận PASS suông:** Mọi kết luận `PASS` hoặc `FAIL` đều phải có bằng chứng thực tế (ảnh chụp màn hình đã kiểm tra bằng `read_file` và/hoặc response API/console diagnostics).
 
 ---
 
@@ -43,26 +44,35 @@ node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs env-status
 
 ---
 
-### Bước 2: Phân tích Scope & Lập Checklist Nghiệm thu
+### Bước 2: Phân tích Scope, Đồng bộ Checklist lên Dashboard & DỪNG CHỜ DUYỆT
 
-Từ dữ liệu Jira ở Bước 1, phân tích và trình bày ngắn gọn cho người dùng:
-1. **Tóm tắt Task:** Mã card, tiêu đề, Assignee (Dev), trạng thái, môi trường mục tiêu (`Canary` / `Production` / `UAT`).
-2. **Phạm vi kiểm thử:**
+Từ dữ liệu Jira ở Bước 1, lập checklist nghiệm thu và **đồng bộ ngay về Dashboard**:
+1. **Phân tích phạm vi:**
    - **In Scope:** Ưu tiên lấy từ Comment `QC Scope` / `In scope`, `Zephyr Test Cases` gắn trên card, các comment chốt rule mới nhất, và `Description`.
    - **Out of Scope:** Liệt kê rõ (nếu có) để không test lan man.
-3. **Checklist Nghiệm thu (`AC-01`, `AC-02`, ...):**
+2. **Lập Checklist (`AC-01`, `AC-02`, ...):**
    - Nhóm theo: `Luồng chính (Happy Path)`, `Giao diện & Hiển thị (UI/UX)`, `Validate & Edge Cases`, `BE / API` (nếu có).
-   - Mỗi mục gồm: Mã, Tiêu đề, Mức ưu tiên (`P0`/`P1`/`P2`), Loại (`UI` / `API` / `Manual`), Kết quả mong đợi.
-4. **Xác nhận nhanh với người dùng** (chỉ hỏi những điểm còn thiếu, không hỏi rườm rà):
-   - Môi trường cần test (`Canary` hay `Production`, và URL nếu dùng `Production` khác mặc định `https://guihang.vexere.com`).
-   - Dữ liệu mẫu cần thiết (VD: mã đơn hàng, SĐT, nhà xe, tuyến đường) nếu card chưa nêu rõ.
-   - Cho phép chạy kiểm thử ngay khi checklist đã rõ ràng (hoặc nếu người dùng đã chỉ định sẵn môi trường + yêu cầu "chạy luôn" thì sang thẳng Bước 3).
+   - Mỗi mục có: `code`, `group`, `title`, `precondition`, `steps`, `expectedResult`, `priority` (`P0`/`P1`/`P2`), `testType`, `status: "pending"`.
+3. **Đồng bộ Checklist lên Dashboard với trạng thái chờ duyệt:**
+   - Chạy lệnh `sync-dashboard` với `"status": "awaiting_checklist_approval"` (kèm `sessionId` từ prompt nếu có):
+     ```powershell
+     node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs sync-dashboard <path/to/checklist-payload.json>
+     ```
+4. **DỪNG LẠI CHỜ NGƯỜI DÙNG DUYỆT / PHẢN HỒI:**
+   - Trình bày ngắn gọn bảng checklist vừa xuất trong chat và báo: *"Đã đồng bộ Checklist lên Dashboard. Bạn hãy kiểm tra/chỉnh sửa các mục trên Dashboard (bấm **Làm mới** nếu chưa thấy), nhập phản hồi (nếu có) rồi bấm **Duyệt Checklist & Chạy Test** hoặc **Gửi phản hồi sửa Checklist**."*
+   - **KHÔNG** chuyển sang Bước 3 cho đến khi người dùng duyệt (qua nút trên Dashboard hoặc xác nhận trực tiếp trong chat). Nếu người dùng gửi phản hồi sửa checklist, đọc lại phiên bằng `get-session <sessionId>`, chỉnh sửa, đồng bộ lại với `"status": "awaiting_checklist_approval"` và tiếp tục chờ duyệt.
 
 ---
 
-### Bước 3: Thực thi Kiểm thử trên GMS (Playwright + API)
+### Bước 3: Thực thi Kiểm thử trên GMS (Chỉ chạy sau khi Checklist đã được duyệt)
 
-1. **Đảm bảo phiên đăng nhập GMS (tự động xử lý TOTP 2FA):**
+1. **Đọc lại đúng Checklist đã được QC duyệt trên Dashboard (nếu có `sessionId`):**
+   ```powershell
+   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs get-session <sessionId>
+   ```
+   Chỉ thực thi các mục có `selected !== false` (tôn trọng mọi chỉnh sửa/tick bỏ và phản hồi của QC trên Dashboard).
+
+2. **Đảm bảo phiên đăng nhập GMS (tự động xử lý TOTP 2FA):**
    ```powershell
    node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs ensure-login <Canary|Production|UAT> [targetUrl]
    ```

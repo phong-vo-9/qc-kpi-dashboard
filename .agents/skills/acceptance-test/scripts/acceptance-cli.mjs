@@ -8,6 +8,7 @@
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs fetch <ISSUE_KEY_OR_URL>
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs env-status
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs ensure-login <Canary|Production|UAT> [targetUrl]
+ *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs get-session <sessionId>
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs sync-dashboard <payload.json>
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs log-bug <payload.json>
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs post-comment <payload.json>
@@ -366,6 +367,25 @@ if (isDirectRun) {
         }
       })
       console.log(JSON.stringify(out, null, 2))
+    } else if (cmd === 'get-session') {
+      if (!arg1) throw new Error('Thiếu sessionId cho lệnh get-session.')
+      const sess = getAcceptanceSessionById(arg1)
+      if (!sess) throw new Error(`Không tìm thấy phiên nghiệm thu: ${arg1}`)
+      // Strip base64 image payloads so stdout stays compact for LLM context
+      const compact = {
+        ...sess,
+        checklist: (sess.checklist || []).map((it) => ({
+          ...it,
+          evidenceImagesCount: Array.isArray(it.evidenceImages) ? it.evidenceImages.length : 0,
+          evidenceImages: undefined,
+        })),
+        bugDrafts: (sess.bugDrafts || []).map((b) => ({
+          ...b,
+          attachmentsCount: Array.isArray(b.attachments) ? b.attachments.length : 0,
+          attachments: undefined,
+        })),
+      }
+      console.log(JSON.stringify(compact, null, 2))
     } else if (cmd === 'sync-dashboard') {
       if (!arg1) throw new Error('Thiếu đường dẫn file JSON payload cho sync-dashboard.')
       const payload = JSON.parse(readFileSync(arg1, 'utf8'))
@@ -431,7 +451,7 @@ if (isDirectRun) {
       }
       console.log(JSON.stringify(posted, null, 2))
     } else {
-      console.error('Lệnh không hợp lệ. Hỗ trợ: fetch | env-status | ensure-login | sync-dashboard | log-bug | post-comment')
+      console.error('Lệnh không hợp lệ. Hỗ trợ: fetch | env-status | ensure-login | get-session | sync-dashboard | log-bug | post-comment')
       process.exit(1)
     }
   } catch (err) {

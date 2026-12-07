@@ -41,6 +41,7 @@ import {
 import {
   getAntigravityBridgeStatus,
   sendAcceptanceTaskToAntigravity,
+  continueAcceptanceOnAntigravity,
   saveBridgeConfigFromEnv,
 } from './acceptance-antigravity.js'
 import { STATUS_ORDER, computeAggregates, decorate } from './kpi.js'
@@ -2765,6 +2766,15 @@ app.get('/api/acceptance/antigravity/status', async (req, res) => {
 app.post('/api/acceptance/antigravity/send', async (req, res) => {
   try {
     const result = await sendAcceptanceTaskToAntigravity(req.body || {})
+    res.json(result)
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+app.post('/api/acceptance/antigravity/continue', async (req, res) => {
+  try {
+    const result = await continueAcceptanceOnAntigravity(req.body || {})
     res.json(result)
   } catch (e) {
     res.status(400).json({ error: e.message })

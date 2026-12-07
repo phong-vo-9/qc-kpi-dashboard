@@ -12,6 +12,10 @@ import {
   Monitor,
   Server,
   RotateCcw,
+  RefreshCw,
+  Send,
+  Check,
+  Loader2,
 } from 'lucide-react'
 import { api } from '../../lib/api.js'
 import { AcceptanceCardInput } from './AcceptanceCardInput.jsx'
@@ -56,6 +60,9 @@ export default function TaskAcceptanceView({ tasks = [] }) {
   // UI / Loading states
   const [isCreating, setIsCreating] = useState(false)
   const [isSendingToAntigravity, setIsSendingToAntigravity] = useState(false)
+  const [isContinuingAntigravity, setIsContinuingAntigravity] = useState(false)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [approvalFeedback, setApprovalFeedback] = useState('')
   const [antigravityStatus, setAntigravityStatus] = useState(null)
   const [isRegenerating, setIsRegenerating] = useState(false)
   const [isGeneratingBugs, setIsGeneratingBugs] = useState(false)
@@ -219,7 +226,11 @@ export default function TaskAcceptanceView({ tasks = [] }) {
           }
           if (detail.session.status !== 'running_antigravity') {
             loadSessionsList(false)
-            showToast(`Đã đồng bộ xong kết quả nghiệm thu ${detail.session.issueKey} từ Antigravity!`)
+            if (detail.session.status === 'awaiting_checklist_approval') {
+              showToast(`Antigravity đã xuất xong Checklist cho ${detail.session.issueKey} — Hãy xem và bấm Duyệt để chạy test!`)
+            } else {
+              showToast(`Đã đồng bộ xong kết quả nghiệm thu ${detail.session.issueKey} từ Antigravity!`)
+            }
           }
         }
       } catch {}
@@ -228,17 +239,57 @@ export default function TaskAcceptanceView({ tasks = [] }) {
   }, [activeSession?.id, activeSession?.status, loadSessionsList, showToast])
 
   const handleRefreshActiveSession = async () => {
-    if (!activeSession?.id) return
+    setIsRefreshing(true)
+    setBannerError('')
     try {
-      const detail = await api(`/api/acceptance/sessions/${encodeURIComponent(activeSession.id)}`)
-      if (detail?.session) {
-        setActiveSession(detail.session)
-        const draftComment = (detail.session.comments || []).find((c) => c.status === 'draft' && c.body)
-        if (draftComment) setCommentDraftBody(draftComment.body)
-        await loadSessionsList(false)
-        showToast('Đã đồng bộ dữ liệu mới nhất từ Antigravity.')
+      const listRes = await api('/api/acceptance/sessions')
+      const list = Array.isArray(listRes?.sessions) ? listRes.sessions : []
+      setSessions(list)
+
+      const targetId = activeSession?.id || (list[0] && list[0].status !== 'completed' ? list[0].id : null)
+      if (targetId) {
+        const detail = await api(`/api/acceptance/sessions/${encodeURIComponent(targetId)}`)
+        if (detail?.session) {
+          setActiveSession(detail.session)
+          setEnvironment(detail.session.environment || environment)
+          const draftComment = (detail.session.comments || []).find((c) => c.status === 'draft' && c.body)
+          if (draftComment) setCommentDraftBody(draftComment.body)
+        }
       }
-    } catch {}
+      showToast('Đã làm mới dữ liệu đồng bộ từ Antigravity.')
+    } catch (e) {
+      setBannerError(e.message)
+    } finally {
+      setIsRefreshing(false)
+    }
+  }
+
+  const handleContinueAntigravity = async (action = 'approve_and_run') => {
+    if (!activeSession?.id) return
+    setIsContinuingAntigravity(true)
+    setBannerError('')
+    try {
+      await flushChecklistSave()
+      const res = await api('/api/acceptance/antigravity/continue', {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: activeSession.id,
+          action,
+          feedback: approvalFeedback.trim(),
+        }),
+      })
+      if (res.error) throw new Error(res.error)
+      if (res.session) {
+        setActiveSession(res.session)
+        await loadSessionsList(false)
+      }
+      setApprovalFeedback('')
+      showToast(res.message || 'Đã gửi phản hồi sang Antigravity!')
+    } catch (e) {
+      setBannerError(e.message)
+    } finally {
+      setIsContinuingAntigravity(false)
+    }
   }
 
   const handleSendToAntigravity = async ({ cardInput, environment: env, customNotes, summary }) => {
@@ -704,6 +755,16 @@ export default function TaskAcceptanceView({ tasks = [] }) {
           </button>
           <button
             type="button"
+            onClick={handleRefreshActiveSession}
+            disabled={isRefreshing}
+            title="Cập nhật ngay dữ liệu mới nhất do Antigravity đồng bộ (không cần F5)"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-neutral-900 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-60"
+          >
+            <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} />
+            Làm mới
+          </button>
+          <button
+            type="button"
             onClick={() => setHistoryOpen(true)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-neutral-900 border border-gray-200 dark:border-neutral-800 hover:bg-gray-50 dark:hover:bg-neutral-800"
           >
@@ -767,16 +828,73 @@ export default function TaskAcceptanceView({ tasks = [] }) {
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse shrink-0" />
             <span>
-              <strong>Antigravity đang chạy nghiệm thu {activeSession.issueKey} ({activeSession.environment})</strong> — kết quả Checklist, Bug Draft và Comment sẽ tự động đồng bộ về 3 bước bên dưới.
+              <strong>Antigravity đang xử lý {activeSession.issueKey} ({activeSession.environment})</strong> — dữ liệu sẽ tự động đồng bộ về Dashboard (hoặc bấm <strong>Làm mới</strong> ở góc trên).
             </span>
           </div>
           <button
             type="button"
             onClick={handleRefreshActiveSession}
-            className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition-colors"
+            disabled={isRefreshing}
+            className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition-colors disabled:opacity-60"
           >
-            Làm mới ngay
+            {isRefreshing ? 'Đang làm mới...' : 'Làm mới ngay'}
           </button>
+        </div>
+      )}
+
+      {/* Checklist Approval Gate Banner (Antigravity pauses here until QC approves or sends feedback) */}
+      {activeSession?.status === 'awaiting_checklist_approval' && (
+        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="text-sm font-bold text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
+                Chờ bạn duyệt Checklist nghiệm thu ({activeSession.issueKey} · {activeSession.environment})
+              </div>
+              <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+                Antigravity đã dừng sau khi xuất Checklist. Bạn có thể tick bỏ/sửa trực tiếp các mục bên dưới, nhập phản hồi (nếu cần), rồi bấm <strong>Duyệt &amp; Chạy Test</strong> hoặc <strong>Gửi phản hồi sửa Checklist</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col lg:flex-row gap-2.5">
+            <input
+              type="text"
+              value={approvalFeedback}
+              onChange={(e) => setApprovalFeedback(e.target.value)}
+              placeholder="Phản hồi / lưu ý bổ sung cho Antigravity (VD: Bỏ AC-03, thêm case thanh toán COD, dùng mã đơn TEST123)..."
+              className="flex-1 px-3.5 py-2 text-xs rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-neutral-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            />
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleContinueAntigravity('revise_checklist')}
+                disabled={isContinuingAntigravity || !approvalFeedback.trim()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-neutral-900 border border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Send size={13} />
+                Gửi phản hồi sửa Checklist
+              </button>
+              <button
+                type="button"
+                onClick={() => handleContinueAntigravity('approve_and_run')}
+                disabled={isContinuingAntigravity}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 shadow-xs"
+              >
+                {isContinuingAntigravity ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    Đang gửi lệnh...
+                  </>
+                ) : (
+                  <>
+                    <Check size={14} />
+                    Duyệt Checklist &amp; Chạy Test
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
