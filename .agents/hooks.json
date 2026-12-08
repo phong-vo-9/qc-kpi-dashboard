@@ -1,0 +1,11 @@
+{
+  "sync-antigravity-bridge": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node .agents/skills/acceptance-test/scripts/sync-bridge.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,9 +1,7 @@
-// Bridge from Dashboard UI -> Antigravity (ConversationService HTTP+JSON with agy CLI fallback)
+// Bridge from Dashboard UI -> Antigravity (ConversationService HTTP+JSON)
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { spawn } from 'node:child_process'
+import { join } from 'node:path'
 import { parseIssueKey, fetchAcceptanceCardContext } from './acceptance-jira.js'
 import { SESSIONS_DIR } from './acceptance-env.js'
 import {
@@ -12,21 +10,7 @@ import {
   saveAcceptanceSession,
 } from './db.js'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const REPO_ROOT = resolve(__dirname, '..')
 const BRIDGE_CONFIG_PATH = join(SESSIONS_DIR, 'antigravity-bridge.json')
-
-function resolveAgyBinary() {
-  const candidates = [
-    process.env.AGY_BIN,
-    process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe') : '',
-  ].filter(Boolean)
-
-  for (const p of candidates) {
-    if (existsSync(p)) return p
-  }
-  return 'agy'
-}
 
 function loadSavedBridgeConfig() {
   if (!existsSync(BRIDGE_CONFIG_PATH)) return {}
@@ -84,14 +68,12 @@ async function pingConversationService({ lsAddress, csrfToken }) {
 export async function getAntigravityBridgeStatus() {
   const creds = getBridgeCredentials()
   const conversationServiceReady = await pingConversationService(creds)
-  const agyBin = resolveAgyBinary()
-  const agyCliAvailable = agyBin !== 'agy' ? existsSync(agyBin) : true
 
   return {
-    ready: conversationServiceReady || agyCliAvailable,
-    preferredMode: conversationServiceReady ? 'conversation_service' : agyCliAvailable ? 'agy_cli' : 'unavailable',
+    ready: conversationServiceReady,
+    preferredMode: conversationServiceReady ? 'conversation_service' : 'unavailable',
     conversationServiceReady,
-    agyCliAvailable,
+    agyCliAvailable: false,
     hasProjectId: Boolean(creds.projectId),
     source: creds.source,
   }
@@ -100,62 +82,52 @@ export async function getAntigravityBridgeStatus() {
 async function dispatchPromptToAntigravity({ title, tags = [], promptText }) {
   const creds = getBridgeCredentials()
 
-  // Mode 1: Direct Antigravity ConversationService (creates a new conversation right in the Antigravity UI)
-  if (creds.lsAddress && creds.csrfToken) {
-    try {
-      const body = {
-        title,
-        tags,
-        prompt: [{ text: promptText }],
-      }
-      if (creds.projectId) {
-        body.projectId = creds.projectId
-      }
-
-      const res = await fetch(`http://${creds.lsAddress}/product.v1.ConversationService/CreateConversation`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-antigravity-csrf-token': creds.csrfToken,
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(10000),
-      })
-
-      if (res.ok) {
-        const data = await res.json()
-        const conv = data?.conversation || {}
-        return {
-          mode: 'conversation_service',
-          conversationId: conv.id || '',
-          pid: null,
-        }
-      }
-    } catch {
-      // Fall through to agy CLI fallback
-    }
+  if (!creds.lsAddress || !creds.csrfToken) {
+    throw new Error(
+      'Chưa có thông tin cầu nối Antigravity. Hãy mở 1 chat bất kỳ trong Antigravity (hoặc bật Dashboard từ Antigravity) để tự đồng bộ cầu nối rồi thử lại.'
+    )
   }
 
-  // Mode 2: Fallback via local `agy.exe` CLI (works even when Dashboard is started outside Antigravity IDE)
-  const agyBin = resolveAgyBinary()
-  const args = ['-p', promptText]
+  const body = {
+    title,
+    tags,
+    prompt: [{ text: promptText }],
+  }
   if (creds.projectId) {
-    args.unshift('--project', creds.projectId)
+    body.projectId = creds.projectId
   }
 
-  const child = spawn(agyBin, args, {
-    cwd: REPO_ROOT,
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  })
-  child.unref()
+  let res
+  try {
+    res = await fetch(`http://${creds.lsAddress}/product.v1.ConversationService/CreateConversation`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+        'x-antigravity-csrf-token': creds.csrfToken,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    })
+  } catch (err) {
+    throw new Error(
+      `Không kết nối được Antigravity tại ${creds.lsAddress} (có thể Antigravity vừa khởi động lại đổi cổng). Hãy mở 1 chat bất kỳ trong Antigravity để hook tự cập nhật cổng mới rồi bấm gửi lại. (${err.message})`
+    )
+  }
 
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '')
+    throw new Error(
+      `Antigravity ConversationService từ chối (${res.status}): ${errText.slice(0, 180) || 'CSRF token cũ sau khi restart — hãy mở 1 chat trong Antigravity để tự làm mới.'}`
+    )
+  }
+
+  const data = await res.json()
+  const conv = data?.conversation || {}
   return {
-    mode: 'agy_cli',
-    conversationId: '',
-    pid: child.pid || null,
+    mode: 'conversation_service',
+    conversationId: conv.id || '',
+    pid: null,
   }
 }
 
