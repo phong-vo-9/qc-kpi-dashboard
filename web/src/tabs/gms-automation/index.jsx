@@ -113,7 +113,7 @@ export default function GmsAutomationTab() {
         setData(res)
         const count =
           targetGroup === 'task'
-            ? res?.taskAutomation?.summary?.totalCycles || 17
+            ? res?.taskAutomation?.summary?.totalCycles || 25
             : res?.summary?.totalCycles || 15
         showToast(
           targetGroup === 'task'
@@ -581,7 +581,7 @@ export default function GmsAutomationTab() {
                 : 'bg-gray-100 dark:bg-neutral-800 text-gray-500 dark:text-gray-400'
             }`}
           >
-            {taskSummary.totalCycles || 17}
+            {taskSummary.totalCycles || 25}
           </span>
         </button>
 
@@ -609,7 +609,7 @@ export default function GmsAutomationTab() {
               </h1>
               <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60">
                 {isTaskView
-                  ? `PROD Released · ${taskSummary.totalCycles || 21} Task Cycles`
+                  ? `PROD Released · ${taskSummary.totalCycles || 25} Task Cycles`
                   : 'PROD · SSD-C494..C508'}
               </span>
               <a
@@ -682,7 +682,7 @@ export default function GmsAutomationTab() {
                 {syncingAll
                   ? 'Đang đồng bộ Jira...'
                   : isTaskView
-                  ? `Đồng bộ ${taskSummary.totalCycles || 21} cycle Task`
+                  ? `Đồng bộ ${taskSummary.totalCycles || 25} cycle Task`
                   : `Đồng bộ ${regressionSummary.totalCycles || 15} cycle Regression`}
               </span>
             </button>

@@ -212,9 +212,11 @@ export default function TaskAcceptanceView({ tasks = [] }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSession?.id])
 
+  const isAntigravityBusy = ['running_antigravity', 'approved_to_run', 'revise_requested'].includes(activeSession?.status)
+
   // Auto-poll SQLite session while Antigravity is running so all 3 steps sync live to Dashboard UI
   useEffect(() => {
-    if (!activeSession?.id || activeSession?.status !== 'running_antigravity') return
+    if (!activeSession?.id || !isAntigravityBusy) return
     const timer = setInterval(async () => {
       try {
         const detail = await api(`/api/acceptance/sessions/${encodeURIComponent(activeSession.id)}`)
@@ -224,7 +226,7 @@ export default function TaskAcceptanceView({ tasks = [] }) {
           if (draftComment) {
             setCommentDraftBody((prev) => prev || draftComment.body)
           }
-          if (detail.session.status !== 'running_antigravity') {
+          if (!['running_antigravity', 'approved_to_run', 'revise_requested'].includes(detail.session.status)) {
             loadSessionsList(false)
             if (detail.session.status === 'awaiting_checklist_approval') {
               showToast(`Antigravity đã xuất xong Checklist cho ${detail.session.issueKey} — Hãy xem và bấm Duyệt để chạy test!`)
@@ -236,7 +238,7 @@ export default function TaskAcceptanceView({ tasks = [] }) {
       } catch {}
     }, 4000)
     return () => clearInterval(timer)
-  }, [activeSession?.id, activeSession?.status, loadSessionsList, showToast])
+  }, [activeSession?.id, isAntigravityBusy, loadSessionsList, showToast])
 
   const handleRefreshActiveSession = async () => {
     setIsRefreshing(true)
@@ -823,7 +825,7 @@ export default function TaskAcceptanceView({ tasks = [] }) {
       />
 
       {/* Live Sync Banner while Antigravity is running */}
-      {activeSession?.status === 'running_antigravity' && (
+      {isAntigravityBusy && (
         <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-800 dark:text-indigo-200">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse shrink-0" />

@@ -6,6 +6,13 @@
         "command": "node .agents/skills/acceptance-test/scripts/sync-bridge.mjs",
         "timeout": 5
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node .agents/skills/acceptance-test/scripts/sync-bridge.mjs",
+        "timeout": 5
+      }
     ]
   }
 }

@@ -53,14 +53,22 @@ Từ dữ liệu Jira ở Bước 1, lập checklist nghiệm thu và **đồng 
 2. **Lập Checklist (`AC-01`, `AC-02`, ...):**
    - Nhóm theo: `Luồng chính (Happy Path)`, `Giao diện & Hiển thị (UI/UX)`, `Validate & Edge Cases`, `BE / API` (nếu có).
    - Mỗi mục có: `code`, `group`, `title`, `precondition`, `steps`, `expectedResult`, `priority` (`P0`/`P1`/`P2`), `testType`, `status: "pending"`.
-3. **Đồng bộ Checklist lên Dashboard với trạng thái chờ duyệt:**
+3. **Đồng bộ Checklist lên Dashboard với trạng thái chờ duyệt & Mở tiến trình chờ trong cùng phiên:**
    - Chạy lệnh `sync-dashboard` với `"status": "awaiting_checklist_approval"` (kèm `sessionId` từ prompt nếu có):
      ```powershell
      node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs sync-dashboard <path/to/checklist-payload.json>
      ```
+   - Sau đó chạy lệnh nền chờ tín hiệu duyệt từ Dashboard (giữ nguyên đúng 1 phiên hội thoại duy nhất, không tạo phiên mới):
+     ```powershell
+     node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs wait-approval <sessionId>
+     ```
+     *(Gọi `run_command` với `WaitMsBeforeAsync: 500`, `IsDaemon: false` để chạy nền, rồi kết thúc lượt — hệ thống sẽ tự đánh thức lại đúng phiên này ngay khi QC bấm nút trên Dashboard!)*
 4. **DỪNG LẠI CHỜ NGƯỜI DÙNG DUYỆT / PHẢN HỒI:**
-   - Trình bày ngắn gọn bảng checklist vừa xuất trong chat và báo: *"Đã đồng bộ Checklist lên Dashboard. Bạn hãy kiểm tra/chỉnh sửa các mục trên Dashboard (bấm **Làm mới** nếu chưa thấy), nhập phản hồi (nếu có) rồi bấm **Duyệt Checklist & Chạy Test** hoặc **Gửi phản hồi sửa Checklist**."*
-   - **KHÔNG** chuyển sang Bước 3 cho đến khi người dùng duyệt (qua nút trên Dashboard hoặc xác nhận trực tiếp trong chat). Nếu người dùng gửi phản hồi sửa checklist, đọc lại phiên bằng `get-session <sessionId>`, chỉnh sửa, đồng bộ lại với `"status": "awaiting_checklist_approval"` và tiếp tục chờ duyệt.
+   - Trình bày ngắn gọn bảng checklist vừa xuất trong chat và báo: *"Đã đồng bộ Checklist lên Dashboard. Bạn hãy kiểm tra/chỉnh sửa các mục trên Dashboard (bấm **Làm mới** nếu chưa thấy), nhập phản hồi (nếu có) rồi bấm **Duyệt Checklist & Chạy Test** hoặc **Gửi phản hồi sửa Checklist** — mình đang chờ tín hiệu ngay trong phiên này."*
+   - **KHÔNG** chuyển sang Bước 3 cho đến khi `wait-approval` trả kết quả (hoặc QC nhắn trực tiếp trong chat; nếu QC nhắn trong chat thì dùng `manage_task` hủy task `wait-approval` rồi làm tiếp).
+   - Khi `wait-approval` trả về:
+     - Nếu `action === "revise_checklist"`: chỉnh sửa lại checklist theo `feedback`, đồng bộ lại với `"status": "awaiting_checklist_approval"`, rồi chạy lại `wait-approval <sessionId>` chờ duyệt tiếp.
+     - Nếu `action === "approve_and_run"`: chuyển ngay sang Bước 3 bằng đúng danh sách mục có `selected !== false` và `feedback` vừa nhận!
 
 ---
 

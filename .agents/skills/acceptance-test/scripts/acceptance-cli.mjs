@@ -9,14 +9,15 @@
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs env-status
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs ensure-login <Canary|Production|UAT> [targetUrl]
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs get-session <sessionId>
+ *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs wait-approval <sessionId>
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs sync-dashboard <payload.json>
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs log-bug <payload.json>
  *   node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs post-comment <payload.json>
  */
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
-import { basename, dirname, extname, resolve } from 'node:path'
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -42,6 +43,7 @@ const {
 } = await import(pathToFileURL(resolve(REPO_ROOT, 'server/db.js')).href)
 
 const {
+  SESSIONS_DIR,
   getEnvironmentProfiles,
   getEnvironmentProfile,
   launchEnvBrowserContext,
@@ -386,6 +388,94 @@ if (isDirectRun) {
         })),
       }
       console.log(JSON.stringify(compact, null, 2))
+    } else if (cmd === 'wait-approval') {
+      if (!arg1) throw new Error('Thiếu sessionId cho lệnh wait-approval.')
+      const sessionId = String(arg1).trim()
+      const safeId = sessionId.replace(/[^a-zA-Z0-9_-]/g, '')
+      const heartbeatPath = join(SESSIONS_DIR, `waiter-${safeId}.json`)
+      const maxWaitMs = Number(arg2) > 0 ? Number(arg2) * 1000 : 4 * 60 * 60 * 1000 // default 4 hours
+      const startedAt = Date.now()
+
+      const writeHeartbeat = () => {
+        try {
+          writeFileSync(
+            heartbeatPath,
+            JSON.stringify({ sessionId, pid: process.pid, updatedAt: new Date().toISOString() }),
+            'utf8'
+          )
+        } catch {}
+      }
+      const cleanupHeartbeat = () => {
+        try {
+          if (existsSync(heartbeatPath)) unlinkSync(heartbeatPath)
+        } catch {}
+      }
+
+      process.on('SIGINT', () => { cleanupHeartbeat(); process.exit(0) })
+      process.on('SIGTERM', () => { cleanupHeartbeat(); process.exit(0) })
+
+      try {
+        writeHeartbeat()
+        while (Date.now() - startedAt < maxWaitMs) {
+          const sess = getAcceptanceSessionById(sessionId)
+          if (!sess) {
+            throw new Error(`Phiên nghiệm thu ${sessionId} đã bị xóa.`)
+          }
+
+          if (sess.status === 'approved_to_run' || sess.status === 'revise_requested') {
+            const action = sess.status === 'revise_requested' ? 'revise_checklist' : 'approve_and_run'
+            const feedback = String(sess.jiraSnapshot?.pendingFeedback || '').trim()
+
+            // Transition back to running_antigravity and clear pendingFeedback
+            saveAcceptanceSession({
+              ...sess,
+              status: 'running_antigravity',
+              jiraSnapshot: {
+                ...(sess.jiraSnapshot || {}),
+                pendingFeedback: '',
+              },
+            })
+
+            const compactChecklist = (sess.checklist || []).map((it) => ({
+              id: it.id,
+              code: it.code,
+              group: it.group,
+              title: it.title,
+              precondition: it.precondition,
+              steps: it.steps,
+              expectedResult: it.expectedResult,
+              priority: it.priority,
+              testType: it.testType,
+              selected: it.selected !== false,
+              status: it.status,
+              notes: it.notes,
+            }))
+
+            console.log(
+              JSON.stringify(
+                {
+                  ok: true,
+                  action,
+                  sessionId: sess.id,
+                  issueKey: sess.issueKey,
+                  environment: sess.environment,
+                  feedback,
+                  selectedItemsCount: compactChecklist.filter((i) => i.selected).length,
+                  checklist: compactChecklist,
+                },
+                null,
+                2
+              )
+            )
+            break
+          }
+
+          writeHeartbeat()
+          await new Promise((r) => setTimeout(r, 1500))
+        }
+      } finally {
+        cleanupHeartbeat()
+      }
     } else if (cmd === 'sync-dashboard') {
       if (!arg1) throw new Error('Thiếu đường dẫn file JSON payload cho sync-dashboard.')
       const payload = JSON.parse(readFileSync(arg1, 'utf8'))
@@ -451,7 +541,7 @@ if (isDirectRun) {
       }
       console.log(JSON.stringify(posted, null, 2))
     } else {
-      console.error('Lệnh không hợp lệ. Hỗ trợ: fetch | env-status | ensure-login | get-session | sync-dashboard | log-bug | post-comment')
+      console.error('Lệnh không hợp lệ. Hỗ trợ: fetch | env-status | ensure-login | get-session | wait-approval | sync-dashboard | log-bug | post-comment')
       process.exit(1)
     }
   } catch (err) {

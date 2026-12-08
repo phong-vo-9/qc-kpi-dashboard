@@ -131,9 +131,23 @@ async function dispatchPromptToAntigravity({ title, tags = [], promptText }) {
   }
 }
 
+function isWaiterAlive(sessionId) {
+  const safeId = String(sessionId || '').replace(/[^a-zA-Z0-9_-]/g, '')
+  if (!safeId) return false
+  const heartbeatPath = join(SESSIONS_DIR, `waiter-${safeId}.json`)
+  if (!existsSync(heartbeatPath)) return false
+  try {
+    const data = JSON.parse(readFileSync(heartbeatPath, 'utf8'))
+    const updatedMs = Date.parse(data?.updatedAt || '')
+    return Number.isFinite(updatedMs) && Date.now() - updatedMs < 12000
+  } catch {
+    return false
+  }
+}
+
 export function buildAcceptancePrompt({ cardInput, issueKey, environment = 'Canary', customNotes = '', summary = '', sessionId = '' }) {
   const lines = [
-    `Dùng skill \`acceptance-test\` (Giai đoạn 1 — Xuất Checklist & Chờ Duyệt) cho task Jira ${issueKey}${summary ? ` (${summary})` : ''} trên môi trường ${environment}.`,
+    `Dùng skill \`acceptance-test\` để nghiệm thu task Jira ${issueKey}${summary ? ` (${summary})` : ''} trên môi trường ${environment}.`,
     '',
     `- Link / Mã card Jira: ${cardInput || issueKey}`,
     `- Môi trường nghiệm thu: ${environment}`,
@@ -146,10 +160,11 @@ export function buildAcceptancePrompt({ cardInput, issueKey, environment = 'Cana
   }
   lines.push(
     '',
-    'QUY TẮC BẮT BUỘC:',
+    'QUY TẮC BẮT BUỘC (1 Task = 1 Phiên duy nhất):',
     '1. Đọc task Jira (Description, Comment QC Scope, Zephyr Test Cases) và lập checklist nghiệm thu chi tiết.',
     '2. Đồng bộ checklist vừa lập lên Dashboard bằng lệnh `sync-dashboard` với `"status": "awaiting_checklist_approval"`.',
-    '3. DỪNG LẠI CHỜ DUYỆT — KHÔNG tự động chạy Playwright/API test trên GMS khi QC chưa duyệt checklist trên Dashboard (hoặc xác nhận trong chat).'
+    `3. DỪNG LẠI CHỜ DUYỆT — KHÔNG tự chạy test trên GMS trước khi QC duyệt! Hãy chạy lệnh nền \`node .agents/skills/acceptance-test/scripts/acceptance-cli.mjs wait-approval ${sessionId || '<sessionId>'}\` (WaitMsBeforeAsync: 500) rồi kết thúc lượt để chờ tín hiệu từ Dashboard.`,
+    '4. Khi tiến trình `wait-approval` đánh thức lại đúng phiên này với `action: "approve_and_run"` (hoặc `"revise_checklist"`), thực hiện tiếp trong chính phiên này mà không cần tạo phiên mới.'
   )
   return lines.join('\n')
 }
@@ -199,7 +214,7 @@ export async function sendAcceptanceTaskToAntigravity(input = {}) {
     })
   }
 
-  const title = `Checklist ${issueKey} (${environment})`
+  const title = `Nghiệm thu ${issueKey} (${environment})`
   const promptText = buildAcceptancePrompt({
     cardInput: rawCard,
     issueKey,
@@ -211,7 +226,7 @@ export async function sendAcceptanceTaskToAntigravity(input = {}) {
 
   const dispatched = await dispatchPromptToAntigravity({
     title,
-    tags: ['acceptance-test', 'checklist', issueKey, environment],
+    tags: ['acceptance-test', issueKey, environment],
     promptText,
   })
 
@@ -247,16 +262,51 @@ export async function continueAcceptanceOnAntigravity(input = {}) {
     throw new Error('Hãy nhập nội dung phản hồi / yêu cầu chỉnh sửa checklist trước khi gửi.')
   }
 
+  const issueKey = session.issueKey
+  const environment = session.environment || 'Canary'
+
+  // Preferred path: Wake up the EXACT SAME Antigravity conversation via local wait-approval watcher (no 2nd conversation!)
+  if (isWaiterAlive(sessionId)) {
+    const nextStatus = action === 'revise_checklist' ? 'revise_requested' : 'approved_to_run'
+    const updatedSession = saveAcceptanceSession({
+      ...session,
+      status: nextStatus,
+      customNotes: feedback
+        ? [session.customNotes, `[QC Feedback]: ${feedback}`].filter(Boolean).join('\n')
+        : session.customNotes,
+      jiraSnapshot: {
+        ...(session.jiraSnapshot || {}),
+        pendingFeedback: feedback,
+      },
+    })
+
+    return {
+      ok: true,
+      action,
+      mode: 'same_conversation',
+      conversationId: '',
+      issueKey,
+      environment,
+      session: updatedSession,
+      message:
+        action === 'revise_checklist'
+          ? `Đã gửi phản hồi sửa Checklist vào đúng phiên Antigravity hiện tại của ${issueKey}!`
+          : `Đã duyệt Checklist! Phiên Antigravity hiện tại của ${issueKey} đang tự thức dậy để chạy test.`,
+    }
+  }
+
+  // Fallback path (only if the original conversation was closed/restarted and waiter is no longer alive)
   const updatedSession = saveAcceptanceSession({
     ...session,
     status: 'running_antigravity',
     customNotes: feedback
       ? [session.customNotes, `[QC Feedback]: ${feedback}`].filter(Boolean).join('\n')
       : session.customNotes,
+    jiraSnapshot: {
+      ...(session.jiraSnapshot || {}),
+      pendingFeedback: '',
+    },
   })
-
-  const issueKey = updatedSession.issueKey
-  const environment = updatedSession.environment || 'Canary'
 
   let title = ''
   let promptText = ''

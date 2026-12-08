@@ -53,6 +53,7 @@ const GMS_MODULE_LABELS = {
   '18.bao-cao': 'Báo cáo',
   '19.cau-hinh-he-thong': 'Cấu hình hệ thống',
   '22.cau-hinh-don-hang': 'Cấu hình đơn hàng',
+  '26.tac-vu-yeu-cau': 'Tác vụ yêu cầu',
   '27.kho-hang': 'Kho hàng',
 }
 
