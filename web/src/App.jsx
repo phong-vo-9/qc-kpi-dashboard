@@ -207,7 +207,18 @@ export default function App() {
         ) : tab === 'bugs' ? (
           <Bugs tasks={tasks} highlightKey={highlightKey} onNavigateToTask={handleNavigateToTask} currentUser={qcName} />
         ) : (
-          <BugBacklog bugs={bugBacklog} highlightKey={highlightKey} />
+          <div key={theme}>
+            <BugBacklog
+              bugs={bugBacklog}
+              highlightKey={highlightKey}
+              mode={mode}
+              lastRefresh={meta.lastRefresh}
+              onBugBacklogSynced={(nextBugs, nextRefresh) => {
+                setBugBacklog(nextBugs)
+                if (nextRefresh) setMeta((m) => ({ ...m, lastRefresh: nextRefresh }))
+              }}
+            />
+          </div>
         )}
       </main>
       <ScrollToTop />

@@ -1,6 +1,6 @@
 import './env.js' // must be first: loads ../.env into process.env
 import express from 'express'
-import { fetchTasks, fetchActiveSprint, fetchBugBacklog, fetchItsTickets, fetchTempoWorklogs, fetchTempoAllocations } from './jira.js'
+import { fetchTasks, fetchActiveSprint, fetchBugBacklog, buildBugBacklogJql, BUG_BACKLOG_EXCLUDED_STATUSES, fetchItsTickets, fetchTempoWorklogs, fetchTempoAllocations } from './jira.js'
 import { randomUUID } from 'node:crypto'
 import { saveTasks, saveBugBacklog, getTasks, getBugBacklog, getMeta, getClearDocs, saveClearDoc, deleteClearDoc, getClearDocTaskStatuses, setClearDocTaskStatus, deleteClearDocTaskStatus, getImproveDocs, saveImproveDoc, updateImproveDocTargetCard, deleteImproveDoc, getItsTickets, saveItsTickets, clearItsTickets, deleteItsTicket, getNonItsFeedbacks, saveNonItsFeedback, deleteNonItsFeedback, saveReleaseHistory, getReleaseHistory, deleteReleaseHistory, saveIssue, getIssues, deleteIssue, getIssueStats, getAcceptanceSessions, getAcceptanceSessionById, getNextAcceptanceRoundNumber, saveAcceptanceSession, deleteAcceptanceSession, getAcceptanceBugDrafts, getAcceptanceBugDraftById, saveAcceptanceBugDraft, deleteAcceptanceBugDraft, saveAcceptanceComment } from './db.js'
 import {
@@ -226,11 +226,40 @@ app.get('/api/tasks', (req, res) => {
   res.json(applyFilters(getTasks(), req.query))
 })
 
+const EXCLUDED_OPEN_BUG_STATUSES = new Set(BUG_BACKLOG_EXCLUDED_STATUSES.map((s) => s.toLowerCase()))
+
+function isOpenBacklogBug(issue) {
+  if (!issue || issue.type !== 'Bug') return false
+  const st = String(issue.status || '').trim().toLowerCase()
+  return !EXCLUDED_OPEN_BUG_STATUSES.has(st)
+}
+
 app.get('/api/bug-backlog', (req, res) => {
-  const all = getBugBacklog().map(decorate)
+  const all = getBugBacklog().filter(isOpenBacklogBug).map(decorate)
   const selectedProjects = splitMultiValue(req.query.project)
   const rows = selectedProjects.length ? all.filter((x) => selectedProjects.includes(x.project)) : all
   res.json(rows)
+})
+
+app.post('/api/bug-backlog/refresh', async (req, res) => {
+  try {
+    const backlogProject = req.query.project || process.env.JIRA_PROJECT || 'GOP'
+    const raw = await fetchBugBacklog(backlogProject)
+    saveBugBacklog(raw, backlogProject)
+    const rows = getBugBacklog()
+      .filter((x) => x.project === backlogProject && isOpenBacklogBug(x))
+      .map(decorate)
+    res.json({
+      count: rows.length,
+      project: backlogProject,
+      jql: buildBugBacklogJql(backlogProject),
+      lastRefresh: getMeta('lastRefresh'),
+      bugs: rows,
+    })
+  } catch (e) {
+    console.error('Bug backlog refresh error:', e)
+    res.status(500).json({ error: e.message })
+  }
 })
 
 let tempoCache = {

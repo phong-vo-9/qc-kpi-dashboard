@@ -2,7 +2,7 @@
 // Read-only. Supports basic auth (user + pass) or a Personal Access Token.
 
 const STATUSES = ['Todo', 'In Progress', 'Ready to Test', 'Testing', 'Done', 'Released']
-const BUG_BACKLOG_EXCLUDED_STATUSES = ['Not Reproducible', "Won't Do", 'Released']
+export const BUG_BACKLOG_EXCLUDED_STATUSES = ['Done', 'Released', 'Not Reproducible', "Won't Do"]
 
 const FIELDS = [
   'summary', 'status', 'priority', 'assignee', 'labels', 'components', 'project',
@@ -35,9 +35,9 @@ function buildJql(project) {
   return `project = "${project}" AND issuetype in (Task, Bug, Support) AND status in (${statuses}) ORDER BY created DESC`
 }
 
-function buildBugBacklogJql(project, sprintName = 'Bug Backlog') {
+export function buildBugBacklogJql(project = process.env.JIRA_PROJECT || 'GOP') {
   const excluded = BUG_BACKLOG_EXCLUDED_STATUSES.map((s) => `"${s}"`).join(', ')
-  return `project = "${project}" AND issuetype = Bug AND (sprint = "${sprintName}" OR sprint is EMPTY) AND status not in (${excluded}) ORDER BY updated DESC`
+  return `project = "${project}" AND issuetype = Bug AND status not in (${excluded}) ORDER BY updated DESC`
 }
 
 export function parseSprint(sprintFieldVal) {
